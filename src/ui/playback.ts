@@ -13,6 +13,8 @@ export interface PlaybackController {
   setCounts(layerCount: number, moveCount: number): void;
   /** Stops playback and reveals up to `layerIndex`, switching to layer mode. */
   showLayer(layerIndex: number): void;
+  /** Stops playback and reveals moves 0…`moveIndex`, switching to Points mode. */
+  showMove(moveIndex: number): void;
   dispose(): void;
 }
 
@@ -140,9 +142,18 @@ export function initPlayback(
     setIndex(layerIndex);
   }
 
+  function showMove(moveIndex: number): void {
+    stop();
+    if (mode !== 'points') {
+      modePointsRadio.checked = true;
+      switchMode('points');
+    }
+    setIndex(moveIndex);
+  }
+
   function dispose(): void {
     stop();
   }
 
-  return { setCounts, showLayer, dispose };
+  return { setCounts, showLayer, showMove, dispose };
 }

@@ -11,3 +11,7 @@ export { renderAnalysisPanel } from './analysis';
 export type { AnalysisStatus } from './analysis';
 export { initThemeToggle, resolveInitialTheme } from './theme';
 export type { ThemeController } from './theme';
+export { initInspector } from './inspector';
+export type { InspectorController, InspectorElements, InspectorSource, LineContext } from './inspector';
+export { loadViewOptions, saveViewOptions, DEFAULT_VIEW_OPTIONS } from './view-options';
+export type { ViewOptions } from './view-options';

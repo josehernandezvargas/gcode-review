@@ -18,8 +18,8 @@ export function parseGCode(text: string): ParseResult {
   const commentLines: string[] = [];
   let currentFeature: string | undefined;
 
-  for (const rawLine of lines) {
-    const tok = tokenizeLine(rawLine);
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const tok = tokenizeLine(lines[lineIndex]);
 
     if (tok.comment) {
       commentLines.push(tok.comment);
@@ -31,7 +31,7 @@ export function parseGCode(text: string): ParseResult {
     }
 
     if (!tok.command) continue;
-    applyCommand(tok.command, tok.params, state, moves, currentFeature);
+    applyCommand(tok.command, tok.params, state, moves, currentFeature, lineIndex);
   }
 
   const layers =
@@ -88,6 +88,7 @@ function applyCommand(
   state: ParserState,
   moves: Move[],
   feature: string | undefined,
+  line: number,
 ): void {
   switch (command) {
     case 'G20':
@@ -125,18 +126,19 @@ function applyCommand(
       return;
     case 'G0':
     case 'G1':
-      applyLinearMove(params, state, moves, feature);
+      applyLinearMove(params, state, moves, feature, line);
       return;
     case 'G2':
     case 'G3':
-      applyArcMove(command === 'G2', params, state, moves, feature);
+      applyArcMove(command === 'G2', params, state, moves, feature, line);
       return;
     default:
       return;
   }
 }
 
-function resolveTarget(
+/** Where a G0–G3 lands, honouring G90/G91, M82/M83 and G20/G21. Shared with the line inspector (explain.ts). */
+export function resolveTarget(
   params: Record<string, number>,
   state: ParserState,
 ): { x: number; y: number; z: number; e: number } {
@@ -173,6 +175,7 @@ function applyLinearMove(
   state: ParserState,
   moves: Move[],
   feature: string | undefined,
+  line: number,
 ): void {
   const { x, y, z, e } = resolveTarget(params, state);
   const feedrate = params.F !== undefined ? params.F : state.feedrate;
@@ -189,6 +192,7 @@ function applyLinearMove(
       extruding,
       feedrate,
       feature,
+      line,
     });
   }
 
@@ -205,6 +209,7 @@ function applyArcMove(
   state: ParserState,
   moves: Move[],
   feature: string | undefined,
+  line: number,
 ): void {
   const scale = state.unitsScale;
   const { x, y, z, e } = resolveTarget(params, state);
@@ -233,6 +238,7 @@ function applyArcMove(
       extruding,
       feedrate,
       feature,
+      line,
     });
     prev = point;
   }

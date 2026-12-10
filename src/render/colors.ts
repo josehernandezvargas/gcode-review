@@ -13,8 +13,8 @@ import * as THREE from 'three';
  *
  * 1. SCENE_THEMES — scenery that has to change with light/dark mode:
  *    background, build plate, grid, scale bar, bounding box, measurement
- *    overlay. Edit a value here and it applies the next time the theme is
- *    switched or a file is loaded.
+ *    overlay, current-line highlight. Edit a value here and it applies the
+ *    next time the theme is switched or a file is loaded.
  *
  * 2. Toolpath data colours (EXTRUSION_COLOR and below) — what the toolpath
  *    itself is painted with. These are the same in both themes on purpose:
@@ -41,6 +41,8 @@ export interface SceneTheme {
   /** Measurement markers, span line and distance label. */
   measure: number;
   measureLabel: string;
+  /** Segment(s) of the G-code line being inspected / played back ("Highlight current line"). */
+  currentMove: number;
 }
 
 export const SCENE_THEMES: Record<Theme, SceneTheme> = {
@@ -56,6 +58,7 @@ export const SCENE_THEMES: Record<Theme, SceneTheme> = {
     boundingBoxLabel: '#8ce8c0',
     measure: 0xffffff,
     measureLabel: '#ffffff',
+    currentMove: 0x00ffa2,
   },
   light: {
     background: 0xf3f4f6,
@@ -69,6 +72,7 @@ export const SCENE_THEMES: Record<Theme, SceneTheme> = {
     boundingBoxLabel: '#0b6e4b',
     measure: 0x1d1d1f,
     measureLabel: '#1d1d1f',
+    currentMove: 0x00a376,
   },
 };
 

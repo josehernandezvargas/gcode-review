@@ -23,6 +23,12 @@ export interface ViewerScene {
   setTheme(theme: Theme): void;
   resize(): void;
   render(): void;
+  /**
+   * Keeps the orbit target on a moving point (G-code coordinates, mm) — the
+   * camera glides along with it, keeping its current angle and distance, so
+   * the user can still orbit and zoom while following. `null` stops following.
+   */
+  setFollowPoint(point: { x: number; y: number; z: number } | null): void;
   dispose(): void;
 }
 
@@ -237,15 +243,36 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
   }
 
   function resize(): void {
-    const parent = canvas.parentElement;
-    const width = parent ? parent.clientWidth : window.innerWidth;
-    const height = parent ? parent.clientHeight : window.innerHeight;
+    // The canvas's own box, not its parent's: the viewer grid puts side panels
+    // (inspector, sidebar) and the controls bar around it.
+    const width = canvas.clientWidth || window.innerWidth;
+    const height = canvas.clientHeight || window.innerHeight;
     camera.aspect = width / (height || 1);
     camera.updateProjectionMatrix();
     renderer.setSize(width, height, false);
   }
 
+  const followTarget = new THREE.Vector3();
+  const followDelta = new THREE.Vector3();
+  let following = false;
+  /** Fraction of the remaining distance covered each frame — smooth but keeps up with playback. */
+  const FOLLOW_EASING = 0.2;
+
+  function setFollowPoint(point: { x: number; y: number; z: number } | null): void {
+    following = point !== null;
+    // Same G-code (x, y, z) -> Three.js (x, z, -y) mapping as the toolpath.
+    if (point) followTarget.set(point.x, point.z, -point.y);
+  }
+
   function render(): void {
+    if (following) {
+      followDelta.subVectors(followTarget, controls.target);
+      if (followDelta.lengthSq() > 1e-8) {
+        followDelta.multiplyScalar(FOLLOW_EASING);
+        controls.target.add(followDelta);
+        camera.position.add(followDelta);
+      }
+    }
     controls.update();
     renderer.render(scene, camera);
   }
@@ -267,5 +294,5 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
 
   resize();
 
-  return { scene, camera, renderer, controls, setBuildVolume, setScaleVisible, setTheme, resize, render, dispose };
+  return { scene, camera, renderer, controls, setBuildVolume, setScaleVisible, setTheme, resize, render, setFollowPoint, dispose };
 }

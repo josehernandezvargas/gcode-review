@@ -16,6 +16,12 @@ export interface Move {
   feedrate: number;
   /** Slicer feature/type tag from the nearest preceding `;TYPE:` comment (e.g. "WALL-OUTER", "FILL"), if any. */
   feature?: string;
+  /**
+   * 0-based index of the source line that produced this move (same split as
+   * ParseResult.lineCount: `text.split(/\r?\n/)`). An arc's subdivided
+   * segments all share their G2/G3 line. Non-decreasing across `moves`.
+   */
+  line: number;
 }
 
 export interface Layer {
