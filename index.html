@@ -66,6 +66,34 @@
       </div>
 
       <div id="viewer" hidden>
+        <aside id="inspector" aria-label="G-code inspector" hidden>
+          <header class="inspector-header">
+            <h2>G-code inspector</h2>
+            <button id="inspector-close" type="button" class="icon-button" aria-label="Close inspector" title="Close">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </header>
+          <div class="inspector-tools">
+            <form id="inspector-goto" class="inspector-goto">
+              <label for="inspector-goto-input">Go to line</label>
+              <input id="inspector-goto-input" type="number" min="1" inputmode="numeric" placeholder="Line" />
+              <button type="submit">Go</button>
+            </form>
+            <div class="inspector-search">
+              <input id="inspector-search" type="search" placeholder="Find text, e.g. M104 or TYPE:" aria-label="Find in G-code" />
+              <button id="inspector-search-prev" type="button" aria-label="Previous match" title="Previous match (Shift+Enter)">&uarr;</button>
+              <button id="inspector-search-next" type="button" aria-label="Next match" title="Next match (Enter)">&darr;</button>
+              <span id="inspector-search-status" aria-live="polite"></span>
+            </div>
+          </div>
+          <div id="inspector-list" tabindex="0" role="listbox" aria-label="G-code lines"></div>
+          <section id="inspector-detail" aria-live="polite"></section>
+          <footer class="inspector-options">
+            <label title="Scroll to the line that playback or the scrubber has reached">
+              <input id="opt-inspector-follow" type="checkbox" /> Follow playback
+            </label>
+          </footer>
+        </aside>
         <canvas id="scene-canvas"></canvas>
         <aside id="sidebar">
           <button id="load-new">Load new .gcode</button>
@@ -104,6 +132,7 @@
               <option value="feature">Feature type</option>
             </select>
           </label>
+          <button id="inspector-toggle" type="button" aria-pressed="false" aria-controls="inspector" title="Show the G-code line by line (I)">Inspector</button>
           <button id="settings-toggle" aria-expanded="false" aria-controls="settings-panel">Settings</button>
           <button class="theme-toggle" type="button">
             <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true">
@@ -142,6 +171,12 @@
           <label><input id="toggle-scale" type="checkbox" /> Show scale</label>
           <label><input id="toggle-bounding-box" type="checkbox" /> Show bounding box</label>
           <label><input id="toggle-issue-markers" type="checkbox" checked /> Highlight issues</label>
+          <label title="Mark the segment of the current G-code line in the 3D view">
+            <input id="opt-highlight-line" type="checkbox" /> Highlight current line
+          </label>
+          <label title="Keep the tool centre point in view while playing or stepping through lines">
+            <input id="opt-camera-follow" type="checkbox" /> Camera follows tool
+          </label>
         </div>
       </div>
     </div>

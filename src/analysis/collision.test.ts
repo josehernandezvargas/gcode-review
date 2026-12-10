@@ -12,7 +12,7 @@ function move(
   z1: number,
   extruding: boolean,
 ): Move {
-  return { x0, y0, z0, x1, y1, z1, extruding, feedrate: 1200 };
+  return { x0, y0, z0, x1, y1, z1, extruding, feedrate: 1200, line: 0 };
 }
 
 function singleLayer(moves: Move[], z: number): Layer[] {

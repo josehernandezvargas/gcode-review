@@ -6,3 +6,6 @@ A standalone, browser-based viewer for reviewing G-code files.
   [`docs/theming.md`](docs/theming.md).
 - **Script-generated files:** see [`docs/exporter-header.md`](docs/exporter-header.md)
   for the optional header the viewer reads, and what it deduces without one.
+- **G-code inspector:** an optional side panel (Inspector button, or press `I`)
+  listing the file line by line with syntax colours, go-to-line, find, and an
+  explanation of each line. See [`docs/inspector.md`](docs/inspector.md).

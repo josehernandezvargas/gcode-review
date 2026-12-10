@@ -8,7 +8,7 @@ scene lights in `src/render/scene.ts`, which are illumination, not palette).
 |---|---|---|
 | Page UI, dark theme — start screen, sidebar, controls, buttons, panels | `src/ui/style.css` | `:root { … }` block at the top |
 | Page UI, light theme | `src/ui/style.css` | `:root[data-theme='light'] { … }`, right below it |
-| 3D scene, per theme — background, build plate, grid, scale bar, machine volume box, bounding-box overlay, measurement overlay | `src/render/colors.ts` | `SCENE_THEMES` (`dark` / `light` entries) |
+| 3D scene, per theme — background, build plate, grid, scale bar, machine volume box, bounding-box overlay, measurement overlay, current-line highlight | `src/render/colors.ts` | `SCENE_THEMES` (`dark` / `light` entries) |
 | Toolpath itself — extrusion, travel, point marker | `src/render/colors.ts` | `EXTRUSION_COLOR`, `TRAVEL_COLOR`, `POINT_MARKER_COLOR` |
 | "Color by speed / layer / feature type" palettes | `src/render/colors.ts` | `SPEED_HUE_*`, `layerToColor`, `FEATURE_COLOR_RULES` |
 | Analysis issue markers and measurement ΔX/ΔY/ΔZ axes | `src/render/colors.ts` | `ISSUE_COLORS`, `MEASURE_AXIS_COLORS` |
@@ -38,6 +38,10 @@ one token restyles every element that uses it:
 | `--accent`, `--accent-hover`, `--accent-contrast`, `--accent-soft` | Links, focus rings, pressed toggles, sliders and checkboxes (via `accent-color`), drop-zone hover |
 | `--success`, `--danger`, `--warning*` | "No issues" note, issue counts, out-of-volume banner |
 | `--shadow` | Example cards |
+| `--code-motion`, `--code-command`, `--code-tool` | G-code inspector: G0–G3, other G/M words, T tool changes |
+| `--code-param` / `--code-value` | G-code inspector: parameter letters (X, E, F …) / their values |
+| `--code-comment`, `--code-text`, `--code-meta` | G-code inspector: comments, M117 message text, line numbers and checksums |
+| `--row-current`, `--row-current-edge` | G-code inspector: background and left edge of the current line. Keep in step with `currentMove` in `SCENE_THEMES`, which marks the same line in 3D |
 
 `color-scheme` is set per theme too, which is what makes the browser's own
 widgets — select dropdowns, range sliders, scrollbars — follow along.

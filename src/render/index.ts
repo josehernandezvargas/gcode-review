@@ -27,3 +27,5 @@ export { createMeasureTool } from './measure';
 export type { MeasureTool, MeasureState, MeasureResult } from './measure';
 export { SCENE_THEMES } from './colors';
 export type { Theme, SceneTheme } from './colors';
+export { createCurrentMoveHighlight } from './highlight';
+export type { CurrentMoveHighlight } from './highlight';

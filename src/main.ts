@@ -16,6 +16,7 @@ import {
   createBoundingBoxHelper,
   createIssueMarkers,
   createMeasureTool,
+  createCurrentMoveHighlight,
   SCENE_THEMES,
   type Annotation,
   type ColorMode,
@@ -34,10 +35,14 @@ import {
   loadExampleFile,
   initThemeToggle,
   resolveInitialTheme,
+  initInspector,
+  loadViewOptions,
+  saveViewOptions,
   type AnalysisStatus,
+  type LineContext,
 } from './ui';
 import { extractVertices, packToolpath, type AnalysisReport, type PackedToolpath } from './analysis';
-import type { Bounds, ParseResult } from './parser';
+import { createLineInspector, type Bounds, type Move, type ParseResult } from './parser';
 
 const startScreen = document.getElementById('start-screen') as HTMLElement;
 const dropZone = document.getElementById('drop-zone') as HTMLElement;
@@ -70,6 +75,12 @@ const measureClear = document.getElementById('measure-clear') as HTMLButtonEleme
 const measureReadout = document.getElementById('measure-readout') as HTMLElement;
 const analysisRunButton = document.getElementById('analysis-run') as HTMLButtonElement;
 const analysisResults = document.getElementById('analysis-results') as HTMLElement;
+const inspectorPanel = document.getElementById('inspector') as HTMLElement;
+const inspectorToggle = document.getElementById('inspector-toggle') as HTMLButtonElement;
+const inspectorClose = document.getElementById('inspector-close') as HTMLButtonElement;
+const optInspectorFollow = document.getElementById('opt-inspector-follow') as HTMLInputElement;
+const optHighlightLine = document.getElementById('opt-highlight-line') as HTMLInputElement;
+const optCameraFollow = document.getElementById('opt-camera-follow') as HTMLInputElement;
 
 for (const machine of MACHINE_PRESETS) {
   const option = document.createElement('option');
@@ -127,6 +138,9 @@ const measureTool = createMeasureTool(
 );
 viewerScene.scene.add(measureTool.object);
 renderMeasurePanel(measureReadout, measureTool.getState());
+
+const currentMoveHighlight = createCurrentMoveHighlight(initialTheme);
+viewerScene.scene.add(currentMoveHighlight.object);
 renderAnalysisPanel(analysisResults, { state: 'idle' });
 
 // Light/dark switch: the page repaints through CSS tokens; the 3D scene and
@@ -136,6 +150,7 @@ initThemeToggle(document.querySelectorAll<HTMLButtonElement>('.theme-toggle'), (
   sceneTheme = SCENE_THEMES[theme];
   viewerScene.setTheme(theme);
   measureTool.setTheme(theme);
+  currentMoveHighlight.setTheme(theme);
   refreshBoundingBox();
 });
 
@@ -152,6 +167,9 @@ const playback = initPlayback(
       }
     }
     syncMeasureVisibility();
+    if (!currentResult) return;
+    const moveIndex = mode === 'layers' ? (currentResult.layers[index]?.endMove ?? 0) - 1 : index;
+    onPlaybackMove(moveIndex);
   },
 );
 
@@ -183,6 +201,7 @@ extrusionWidthSlider.addEventListener('input', () => {
   const width = Number(extrusionWidthSlider.value);
   extrusionWidthLabel.textContent = `${width.toFixed(2)} mm`;
   currentToolpath?.setExtrusionWidth(width);
+  currentMoveHighlight.setRadius(width * 0.6);
 });
 
 layerHeightSlider.addEventListener('input', () => {
@@ -240,6 +259,170 @@ analysisResults.addEventListener('click', (event) => {
 });
 
 window.addEventListener('resize', () => viewerScene.resize());
+// Opening, closing or dragging the width of the inspector resizes the canvas
+// without the window changing size.
+new ResizeObserver(() => viewerScene.resize()).observe(canvas);
+
+// ---- G-code inspector and playback visuals ----------------------------------------
+
+const viewOptions = loadViewOptions();
+optInspectorFollow.checked = viewOptions.inspectorFollowsPlayback;
+optHighlightLine.checked = viewOptions.highlightCurrentLine;
+optCameraFollow.checked = viewOptions.cameraFollowsTool;
+
+/** Move index revealed last by the scrubber/playback/inspector; -1 = nothing yet. */
+let currentMoveIndex = -1;
+/** Set while the inspector itself drives playback, so playback doesn't move the selection back. */
+let selectingFromInspector = false;
+
+const inspector = initInspector(
+  {
+    panel: inspectorPanel,
+    list: document.getElementById('inspector-list') as HTMLElement,
+    detail: document.getElementById('inspector-detail') as HTMLElement,
+    gotoForm: document.getElementById('inspector-goto') as HTMLFormElement,
+    gotoInput: document.getElementById('inspector-goto-input') as HTMLInputElement,
+    searchInput: document.getElementById('inspector-search') as HTMLInputElement,
+    searchPrev: document.getElementById('inspector-search-prev') as HTMLButtonElement,
+    searchNext: document.getElementById('inspector-search-next') as HTMLButtonElement,
+    searchStatus: document.getElementById('inspector-search-status') as HTMLElement,
+  },
+  (line) => {
+    if (!currentResult) return;
+    // Show the toolpath exactly as it stands once this line has run.
+    selectingFromInspector = true;
+    playback.showMove(lastMoveAtOrBefore(currentResult.moves, line));
+    selectingFromInspector = false;
+    updateCurrentLineVisuals(line);
+  },
+);
+
+function setInspectorOpen(open: boolean): void {
+  inspectorPanel.hidden = !open;
+  inspectorToggle.setAttribute('aria-pressed', String(open));
+  viewOptions.inspectorOpen = open;
+  saveViewOptions(viewOptions);
+  if (open) {
+    inspector.refresh();
+    // Sync to wherever playback is now, even if "Follow playback" is off.
+    const move = currentResult?.moves[currentMoveIndex];
+    if (move && inspector.getCurrentLine() < 0) inspector.setCurrentLine(move.line, true);
+  }
+}
+
+inspectorToggle.addEventListener('click', () => setInspectorOpen(inspectorPanel.hidden));
+inspectorClose.addEventListener('click', () => setInspectorOpen(false));
+setInspectorOpen(viewOptions.inspectorOpen);
+
+// "I" toggles the inspector, unless typing in a field.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'i' && event.key !== 'I') return;
+  if (event.ctrlKey || event.metaKey || event.altKey || viewer.hidden) return;
+  const target = event.target as HTMLElement;
+  if (target.closest('input, select, textarea, [contenteditable]')) return;
+  setInspectorOpen(inspectorPanel.hidden);
+});
+
+optInspectorFollow.addEventListener('change', () => {
+  viewOptions.inspectorFollowsPlayback = optInspectorFollow.checked;
+  saveViewOptions(viewOptions);
+  if (optInspectorFollow.checked) onPlaybackMove(currentMoveIndex);
+});
+
+optHighlightLine.addEventListener('change', () => {
+  viewOptions.highlightCurrentLine = optHighlightLine.checked;
+  saveViewOptions(viewOptions);
+  updateCurrentLineVisuals(currentLineForVisuals());
+});
+
+optCameraFollow.addEventListener('change', () => {
+  viewOptions.cameraFollowsTool = optCameraFollow.checked;
+  saveViewOptions(viewOptions);
+  updateCurrentLineVisuals(currentLineForVisuals());
+});
+
+/** Index of the last move produced at or before `line` (moves are in line order), or -1. */
+function lastMoveAtOrBefore(moves: readonly Move[], line: number): number {
+  let lo = 0;
+  let hi = moves.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (moves[mid].line <= line) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+/** Moves produced by exactly `line`, as [start, end). */
+function moveRangeForLine(moves: readonly Move[], line: number): [number, number] {
+  const end = lastMoveAtOrBefore(moves, line) + 1;
+  let start = end;
+  while (start > 0 && moves[start - 1].line === line) start--;
+  return [start, end];
+}
+
+function layerForMove(moveIndex: number): number | undefined {
+  const layers = currentResult?.layers ?? [];
+  let lo = 0;
+  let hi = layers.length - 1;
+  if (hi < 0 || moveIndex < 0) return undefined;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (layers[mid].endMove <= moveIndex) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function lineContext(line: number): LineContext {
+  const moves = currentResult?.moves ?? [];
+  const [moveStart, moveEnd] = moveRangeForLine(moves, line);
+  // A line that moves nothing still sits in the layer of the move before it.
+  const anchor = moveEnd > moveStart ? moveStart : moveEnd - 1;
+  const layerIndex = layerForMove(anchor);
+  return {
+    moveStart,
+    moveEnd,
+    layerIndex,
+    layerZ: layerIndex !== undefined ? currentResult?.layers[layerIndex]?.z : undefined,
+    feature: moves[anchor]?.feature,
+  };
+}
+
+/** The line the 3D overlay should mark: the inspector's selection while open, else playback's. */
+function currentLineForVisuals(): number {
+  if (!inspectorPanel.hidden && inspector.getCurrentLine() >= 0) return inspector.getCurrentLine();
+  return currentResult?.moves[currentMoveIndex]?.line ?? -1;
+}
+
+/** Called for every scrubber/playback step with the last revealed move. */
+function onPlaybackMove(moveIndex: number): void {
+  currentMoveIndex = moveIndex;
+  if (selectingFromInspector || !currentResult) return;
+  const move = currentResult.moves[moveIndex];
+  if (!move) {
+    updateCurrentLineVisuals(-1);
+    return;
+  }
+  if (optInspectorFollow.checked && !inspectorPanel.hidden) inspector.setCurrentLine(move.line, true);
+  updateCurrentLineVisuals(move.line);
+}
+
+/** Repaints the 3D current-line highlight and moves the follow camera. */
+function updateCurrentLineVisuals(line: number): void {
+  const moves = currentResult?.moves ?? [];
+  // Only the part of the line that's revealed: mid-arc playback shows a partial arc.
+  let [start, end] = line >= 0 ? moveRangeForLine(moves, line) : [0, 0];
+  end = Math.min(end, currentMoveIndex + 1);
+  start = Math.min(start, end);
+
+  currentMoveHighlight.object.visible = optHighlightLine.checked;
+  currentMoveHighlight.show(optHighlightLine.checked ? moves.slice(start, end) : []);
+  currentMoveHighlight.setRadius(Number(extrusionWidthSlider.value) * 0.6);
+
+  const tcp = moves[currentMoveIndex];
+  viewerScene.setFollowPoint(optCameraFollow.checked && tcp ? { x: tcp.x1, y: tcp.y1, z: tcp.z1 } : null);
+}
 
 // The whole page accepts a dropped file, so a near-miss beside the box still
 // loads it rather than the browser navigating away to display the file.
@@ -386,8 +569,14 @@ function outOfBoundsWarning(bounds: Bounds, machine: MachineProfile | undefined)
 }
 
 async function loadFile(file: File): Promise<void> {
-  const result = await parseGCodeFile(file);
+  // The worker parses; the inspector needs the raw lines on this side. Both
+  // split on the same pattern, so Move.line indexes these lines directly.
+  const [result, text] = await Promise.all([parseGCodeFile(file), file.text()]);
+  const lines = text.split(/\r?\n/);
   currentResult = result;
+  currentMoveIndex = -1;
+  const explainer = createLineInspector(lines);
+  inspector.setSource({ lines, explain: (i) => explainer.explain(i), context: lineContext });
   currentFileName = file.name;
   currentReport = null;
 
@@ -438,6 +627,7 @@ async function loadFile(file: File): Promise<void> {
   startScreen.hidden = true;
   viewer.hidden = false;
   viewerScene.resize();
+  if (!inspectorPanel.hidden) inspector.refresh();
 }
 
 function animate(): void {
