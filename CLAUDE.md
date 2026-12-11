@@ -17,7 +17,11 @@ G-code file format, nothing else about how it was generated.
 - A backend, API, or persistent storage
 - Live/serial connection to a printer
 - CNC, laser, or robotic (KUKA) toolpath support — 3D printing gcode only
-- Multi-file comparison, auth, cloud sync, or G-code editing
+- Multi-file comparison, auth, cloud sync
+- G-code editing beyond the in-browser line editor in the inspector (edit,
+  insert, delete, comment lines, save as a new downloaded file — added at the
+  user's request, see `docs/inspector.md`). No server-side storage, no
+  automatic rewriting or optimisation of toolpaths.
 
 If a task seems to require any of the above, stop and flag it rather than
 building it — it belongs in a separate backend project.
@@ -76,8 +80,8 @@ against this spec (full comparison in `SPEC.md` §8):
   shape: layer visibility as `visible: number` (0–1 percentage) rather than
   a raw layer index, and `onProgress`/`onFinishLoading`/`onError` callbacks.
 - **`jessegyger/gcoder`** — reference only for feature ideas (XY/Z
-  measurement tool, layer search). It includes G-code editing, which is a
-  non-goal here — do not port that part.
+  measurement tool, layer search). It includes G-code editing; this
+  project has its own small line editor instead — don't port gcoder's.
 - **`joewalnes/gcode-viewer`** — historical background only, unmaintained.
   Don't use as a code source.
 

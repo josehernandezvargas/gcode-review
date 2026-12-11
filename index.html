@@ -86,7 +86,24 @@
               <span id="inspector-search-status" aria-live="polite"></span>
             </div>
           </div>
+          <div class="inspector-edits" role="toolbar" aria-label="Edits">
+            <span id="edit-summary" class="edit-summary" aria-live="polite">No edits</span>
+            <button id="edit-undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
+            <button id="edit-redo" type="button" title="Redo (Ctrl+Shift+Z)">Redo</button>
+            <button id="edit-revert" type="button" title="Discard every edit">Revert all</button>
+            <button id="edit-save" type="button" title="Download the edited file as a new version (Ctrl+S)">Save as new version</button>
+          </div>
           <div id="inspector-list" tabindex="0" role="listbox" aria-label="G-code lines"></div>
+          <form id="inspector-edit" class="inspector-edit" autocomplete="off">
+            <input id="inspector-edit-input" type="text" spellcheck="false" aria-label="Edit current line" placeholder="Select a line to edit it" />
+            <button type="submit" title="Apply (Enter). Esc puts the line back.">Apply</button>
+            <div class="inspector-edit-actions">
+              <button id="edit-insert" type="button" title="Insert an empty line below">+ Line below</button>
+              <button id="edit-note" type="button" title="Insert a ; NOTE: comment above this line">+ Note above</button>
+              <button id="edit-comment" type="button">Comment out</button>
+              <button id="edit-delete" type="button" class="is-danger" title="Delete this line">Delete</button>
+            </div>
+          </form>
           <section id="inspector-detail" aria-live="polite"></section>
           <footer class="inspector-options">
             <label title="Scroll to the line that playback or the scrubber has reached">

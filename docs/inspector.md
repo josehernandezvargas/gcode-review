@@ -19,6 +19,35 @@ It stays open (or closed) across page loads.
   toolpath point, and chips for the modal state at the start of the line
   (G90/G91, M82/M83, units, tool, temperatures, fan).
 
+## Editing and saving a new version
+
+The inspector can also change the file. Nothing is uploaded and the original
+file is never overwritten.
+
+- **Edit a line**: select it, then type in the edit field under the list (or
+  press Enter / F2 on the list to jump there). Enter or **Apply** applies it,
+  Esc puts the line back. Clicking away also keeps what you typed.
+- **+ Line below** inserts an empty line; **+ Note above** inserts a
+  `; NOTE: ` comment above the current line, ready to type into.
+- **Comment out** puts `; ` in front of a command so the printer skips it
+  (Ctrl+/ in the edit field). On a commented-out command the button reads
+  **Restore** and takes the `;` off again.
+- **Delete** removes the line.
+- Changed lines get an amber line number, added lines a green one. The bar
+  above the list counts them (changed · added · removed).
+- **Undo / Redo** (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y when not typing in a field)
+  step through edits. **Revert all** drops every edit after a confirmation.
+- About a quarter second after each edit the text is re-parsed in the worker
+  and the toolpath, layers, sidebar and analysis are redrawn. The camera, the
+  machine choice and the bead sliders stay as they were, and playback jumps
+  to the edited line.
+- **Save as new version** (Ctrl+S) saves the edited text as a new file:
+  `part.gcode` becomes `part_v2.gcode`, `part_v2.gcode` becomes
+  `part_v3.gcode`. Chrome and Edge open a save dialog; other browsers
+  download it. Line endings (LF or CRLF) are kept as loaded. After saving,
+  that version is the new baseline and the edit marks clear.
+- Leaving the page or opening another file with unsaved edits asks first.
+
 ## How it ties into the 3D view
 
 - Selecting a line moves playback to that point (Points mode), so the
@@ -43,6 +72,8 @@ All of these are saved in `localStorage` (`gcode-review-view-options`).
 | Saved options | `src/ui/view-options.ts` |
 | 3D highlight overlay | `src/render/highlight.ts` |
 | Camera follow | `setFollowPoint()` in `src/render/scene.ts` |
+| Edit history, changed-line tracking, comment-out, version file name | `src/ui/edit-buffer.ts` (pure, unit-tested in `edit-buffer.test.ts`) |
+| Edit field, edit buttons, save | `src/ui/editor.ts` |
 | Wiring between panel, playback and scene | `src/main.ts` |
 
 To explain a command that isn't covered yet, add it to `COMMANDS` in
