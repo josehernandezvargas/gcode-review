@@ -25,8 +25,18 @@ import type { Move } from '../parser';
  * (width radius, height radius, half-length) attribute.
  */
 
+/**
+ * How the capsules are drawn: lit and solid (`shaded`), solid colour with no
+ * lighting (`flat`), triangle edges only (`wireframe`), or see-through so
+ * inner walls and infill show (`xray`).
+ */
+export type TubeStyle = 'shaded' | 'flat' | 'wireframe' | 'xray';
+
 export interface TubeMesh {
   mesh: THREE.InstancedMesh;
+  setStyle(style: TubeStyle): void;
+  /** Every material the mesh can switch between, e.g. for clipping planes. */
+  materials: THREE.Material[];
   /** Cheap: rewrites two floats per instance, no matrix recomposition. */
   setBeadSize(widthRadius: number, heightRadius: number): void;
   /** Rewrites one instance to a different segment (used for the partly drawn move during playback). */
@@ -102,12 +112,7 @@ vec3 objectNormal = normalize(vec3(
 ));
 `;
 
-function createTubeMaterial(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({
-    roughness: 0.6,
-    metalness: 0.05,
-    vertexColors: true,
-  });
+function patchTubeShader(material: THREE.Material, cacheKey: string): void {
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${TUBE_VERTEX_DECLARATIONS}`)
@@ -116,7 +121,23 @@ function createTubeMaterial(): THREE.MeshStandardMaterial {
   };
   // Without a distinct cache key Three.js could hand this material a program
   // compiled for a plain MeshStandardMaterial with the same parameters.
-  material.customProgramCacheKey = () => 'gcode-capsule-tube-v2';
+  material.customProgramCacheKey = () => cacheKey;
+}
+
+function createTubeMaterial(): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    roughness: 0.6,
+    metalness: 0.05,
+    vertexColors: true,
+  });
+  patchTubeShader(material, 'gcode-capsule-tube-v2');
+  return material;
+}
+
+/** Unlit variant for the flat style. MeshBasicMaterial skips the normal chunk unless env-mapped, so only the position patch matters. */
+function createFlatTubeMaterial(): THREE.MeshBasicMaterial {
+  const material = new THREE.MeshBasicMaterial({ vertexColors: true });
+  patchTubeShader(material, 'gcode-capsule-tube-flat-v1');
   return material;
 }
 
@@ -140,8 +161,9 @@ function computeCrossSectionBasis(direction: THREE.Vector3, right: THREE.Vector3
 export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius: number): TubeMesh {
   const geometry = createTemplateGeometry(qualityFor(moves.length));
   const material = createTubeMaterial();
+  const flatMaterial = createFlatTubeMaterial();
   const instanceCount = Math.max(1, moves.length);
-  const mesh = new THREE.InstancedMesh(geometry, material, instanceCount);
+  const mesh = new THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>(geometry, material, instanceCount);
   mesh.count = moves.length;
 
   // Half-length is fixed per move; the radii change when the user drags the
@@ -212,9 +234,21 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
     tubeAttribute.needsUpdate = true;
   }
 
+  function setStyle(style: TubeStyle): void {
+    const next = style === 'flat' ? flatMaterial : material;
+    material.wireframe = style === 'wireframe';
+    const xray = style === 'xray';
+    if (material.transparent !== xray) material.needsUpdate = true;
+    material.transparent = xray;
+    material.opacity = xray ? 0.28 : 1;
+    material.depthWrite = !xray;
+    mesh.material = next;
+  }
+
   function dispose(): void {
     geometry.dispose();
     material.dispose();
+    flatMaterial.dispose();
   }
 
   function setMove(index: number, move: Move): void {
@@ -224,5 +258,5 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
     tubeAttribute.needsUpdate = true;
   }
 
-  return { mesh, setBeadSize, setMove, dispose };
+  return { mesh, setStyle, materials: [material, flatMaterial], setBeadSize, setMove, dispose };
 }

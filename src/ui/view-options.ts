@@ -6,8 +6,10 @@
  * default, so adding an option never breaks a stored older set.
  */
 export interface ViewOptions {
-  /** G-code inspector side panel is open. */
+  /** G-code inspector overlay is open. */
   inspectorOpen: boolean;
+  /** Details overlay (file info, measure, analysis) is open. */
+  detailsOpen: boolean;
   /** Inspector scrolls to and marks the line playback/scrubbing has reached. */
   inspectorFollowsPlayback: boolean;
   /** Draw the current line's segment(s) as a highlight in the 3D view. */
@@ -26,6 +28,7 @@ export interface ViewOptions {
 
 export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   inspectorOpen: false,
+  detailsOpen: true,
   inspectorFollowsPlayback: true,
   highlightCurrentLine: true,
   cameraFollowsTool: false,

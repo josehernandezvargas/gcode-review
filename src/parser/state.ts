@@ -14,6 +14,8 @@ export interface ParserState {
   nozzleTempC?: number;
   /** First M140/M190 S value seen, if any. */
   bedTempC?: number;
+  /** Tool selected by the last `T<n>`; undefined until the file picks one. */
+  tool?: number;
 }
 
 export function createInitialState(): ParserState {
