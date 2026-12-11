@@ -46,8 +46,6 @@ import {
   type PlaybackPosition,
   type PlaybackTimeline,
 } from './ui';
-import { extractVertices, packToolpath, type AnalysisReport, type PackedToolpath } from './analysis';
-import { createLineInspector, type Bounds, type LineInspector, type Move, type ParseResult } from './parser';
 import {
   extractVertices,
   packToolpath,
@@ -59,7 +57,7 @@ import {
   type MotionTimeline,
   type PackedToolpath,
 } from './analysis';
-import { createLineInspector, type Bounds, type Move, type ParseResult } from './parser';
+import { createLineInspector, type Bounds, type LineInspector, type Move, type ParseResult } from './parser';
 
 const startScreen = document.getElementById('start-screen') as HTMLElement;
 const dropZone = document.getElementById('drop-zone') as HTMLElement;
@@ -237,7 +235,7 @@ let motionSettings: MotionSettings = initMotionSettings(settingsPanel, motionRes
   if (!currentResult) return;
   currentTimeline = computeTimeline(currentResult.moves, motionSettings);
   playback.setTimeline(playbackTimeline(currentResult, currentTimeline), true);
-  applyBuildVolume(false);
+  applyBuildVolume('sidebar');
 });
 
 // ---- View: presets, projection, visibility, layer range ---------------------------
@@ -486,7 +484,7 @@ const lineEditor = initLineEditor(
     fileName: () => currentFileName,
     onSaved(fileName) {
       currentFileName = fileName;
-      applyBuildVolume(true); // repaints the sidebar's file name
+      applyBuildVolume('sidebar'); // repaints the sidebar's file name
     },
   },
 );
@@ -705,8 +703,12 @@ function selectedMachine(): MachineProfile | undefined {
 }
 
 /** Applies the currently selected machine (or "fit to model") to the scene and refreshes the sidebar warning. */
-function applyBuildVolume(keepCamera = false): void {
-function applyBuildVolume(reframe = true): void {
+/**
+ * `reframe` rebuilds the plate and frames the camera (new file, new machine);
+ * `keepCamera` rebuilds the plate but leaves the view alone (re-parse after an
+ * edit); `sidebar` only repaints the sidebar (timing or file name changed).
+ */
+function applyBuildVolume(mode: 'reframe' | 'keepCamera' | 'sidebar' = 'reframe'): void {
   if (!currentResult) return;
   const machine = selectedMachine();
   renderSidebar(sidebarContent, currentFileName, currentResult, {
@@ -716,8 +718,8 @@ function applyBuildVolume(reframe = true): void {
     estimatedSeconds: currentTimeline?.totalSeconds,
     movesUsingDefaultFeed: currentTimeline?.movesUsingDefaultFeed,
   });
-  viewerScene.setBuildVolume({ bounds: printBounds(currentResult), machine, keepCamera });
-  if (reframe) viewerScene.setBuildVolume({ bounds: printBounds(currentResult), machine });
+  if (mode === 'sidebar') return;
+  viewerScene.setBuildVolume({ bounds: printBounds(currentResult), machine, keepCamera: mode === 'keepCamera' });
 }
 
 /** Reconfigures a range slider to a profile's min/max/step and sets its value + label. */
@@ -910,19 +912,17 @@ function showParsedResult(result: ParseResult, fresh: boolean): void {
   measureTool.setVertices(extractVertices(packed));
   measureTool.setSceneSize(sceneSize());
 
-  applyBuildVolume(!fresh);
-  // After an edit, resetting the scrubber mustn't drag the inspector's selection to the end.
-  const editedLine = fresh ? -1 : inspector.getCurrentLine();
-  selectingFromInspector = !fresh;
-  playback.setCounts(result.layers.length, result.moves.length);
-  selectingFromInspector = false;
   currentTimeline = computeTimeline(result.moves, motionSettings);
 
   layerFromSlider.max = String(Math.max(0, result.layers.length - 1));
   layerFromSlider.value = '0';
 
-  applyBuildVolume();
+  applyBuildVolume(fresh ? 'reframe' : 'keepCamera');
+  // After an edit, resetting the scrubber mustn't drag the inspector's selection to the end.
+  const editedLine = fresh ? -1 : inspector.getCurrentLine();
+  selectingFromInspector = !fresh;
   playback.setTimeline(playbackTimeline(result, currentTimeline));
+  selectingFromInspector = false;
   updateLayerClip();
   syncMeasureVisibility();
   refreshBoundingBox();
