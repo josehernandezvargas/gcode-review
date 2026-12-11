@@ -29,6 +29,8 @@ export interface TubeMesh {
   mesh: THREE.InstancedMesh;
   /** Cheap: rewrites two floats per instance, no matrix recomposition. */
   setBeadSize(widthRadius: number, heightRadius: number): void;
+  /** Rewrites one instance to a different segment (used for the partly drawn move during playback). */
+  setMove(index: number, move: Move): void;
   dispose(): void;
 }
 
@@ -160,8 +162,10 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
   const unitScale = new THREE.Vector3(1, 1, 1);
   const matrix = new THREE.Matrix4();
 
-  for (let i = 0; i < moves.length; i++) {
-    const m = moves[i];
+  let widthR = widthRadius;
+  let heightR = heightRadius;
+
+  function writeInstance(i: number, m: Move): void {
     // G-code Z-up -> Three.js Y-up: (x, y, z) -> (x, z, -y). Same mapping as
     // toolpath.ts uses for the line geometry.
     start.set(m.x0, m.z0, -m.y0);
@@ -182,19 +186,23 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
       // Template's local axes: X is the width axis, Z the height axis, Y the length.
       basis.makeBasis(right, direction, up);
       quaternion.setFromRotationMatrix(basis);
-      tubeData[i * 3] = widthRadius;
-      tubeData[i * 3 + 1] = heightRadius;
+      tubeData[i * 3] = widthR;
+      tubeData[i * 3 + 1] = heightR;
       tubeData[i * 3 + 2] = length / 2;
     }
 
     matrix.compose(midpoint, quaternion, unitScale);
     mesh.setMatrixAt(i, matrix);
   }
+
+  for (let i = 0; i < moves.length; i++) writeInstance(i, moves[i]);
   mesh.instanceMatrix.needsUpdate = true;
   tubeAttribute.needsUpdate = true;
 
   function setBeadSize(nextWidth: number, nextHeight: number): void {
-    for (let i = 0; i < moves.length; i++) {
+    widthR = nextWidth;
+    heightR = nextHeight;
+    for (let i = 0; i < instanceCount; i++) {
       // Leave degenerate moves collapsed.
       if (tubeData[i * 3 + 2] > 0) {
         tubeData[i * 3] = nextWidth;
@@ -209,5 +217,12 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
     material.dispose();
   }
 
-  return { mesh, setBeadSize, dispose };
+  function setMove(index: number, move: Move): void {
+    if (index < 0 || index >= instanceCount) return;
+    writeInstance(index, move);
+    mesh.instanceMatrix.needsUpdate = true;
+    tubeAttribute.needsUpdate = true;
+  }
+
+  return { mesh, setBeadSize, setMove, dispose };
 }

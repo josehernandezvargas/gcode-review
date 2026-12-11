@@ -1,159 +1,265 @@
-export type ScrubMode = 'layers' | 'points';
+import { formatClock } from '../analysis';
+
+export type ScrubMode = 'time' | 'points' | 'layers';
+
+/**
+ * What playback needs to know about the loaded file: its estimated timeline
+ * (see src/analysis/timing.ts) and how moves group into layers.
+ */
+export interface PlaybackTimeline {
+  totalSeconds: number;
+  moveCount: number;
+  layerCount: number;
+  /** Tool position at time t: move index and fraction (0–1) along it. */
+  locate(t: number): { moveIndex: number; fraction: number };
+  /** Time at which move i ends; -1 gives 0. */
+  moveEndTime(moveIndex: number): number;
+  /** Time at which move i starts. */
+  moveStartTime(moveIndex: number): number;
+  /** Exclusive end move of a layer. */
+  layerEndMove(layerIndex: number): number;
+  /** Layer a move belongs to. */
+  layerOfMove(moveIndex: number): number;
+}
+
+export interface PlaybackPosition {
+  /** Seconds since the first move (estimated). */
+  time: number;
+  /** Move the tool is on; moves before it are complete. -1 = nothing revealed. */
+  moveIndex: number;
+  /** How far along `moveIndex` (0–1). 1 = the move is complete. */
+  fraction: number;
+  /** True while Play is running (as opposed to a scrub or jump). */
+  playing: boolean;
+}
 
 export interface PlaybackElements {
   playPauseButton: HTMLButtonElement;
   scrubber: HTMLInputElement;
   label: HTMLElement;
+  timeLabel: HTMLElement;
+  speedSelect: HTMLSelectElement;
+  modeTimeRadio: HTMLInputElement;
   modeLayersRadio: HTMLInputElement;
   modePointsRadio: HTMLInputElement;
 }
 
 export interface PlaybackController {
-  /** Call once a file is parsed, with its layer count and total move count. */
-  setCounts(layerCount: number, moveCount: number): void;
-  /** Stops playback and reveals up to `layerIndex`, switching to layer mode. */
+  /** Call once a file is parsed (or its timeline is re-estimated). Keeps the position on a re-estimate. */
+  setTimeline(timeline: PlaybackTimeline, keepPosition?: boolean): void;
+  /** Stops playback and reveals up to the end of `layerIndex`, switching to layer mode. */
   showLayer(layerIndex: number): void;
   /** Stops playback and reveals moves 0…`moveIndex`, switching to Points mode. */
   showMove(moveIndex: number): void;
+  togglePlay(): void;
+  isPlaying(): boolean;
+  getPosition(): PlaybackPosition;
   dispose(): void;
 }
 
-const FRAME_INTERVAL_MS = 120;
+/** Resolution of the scrubber in Time mode. */
+const TIME_STEPS = 10000;
 /**
- * Upper bound on Play's frame count in Points mode. Stepping one move per
- * frame is right for layers but would take ~7 hours across a 200k-move
- * file, so Points playback strides to finish in at most this many frames
- * (~1 minute at FRAME_INTERVAL_MS). Small files still step one point at a time.
+ * Longest a single animation frame may advance the clock (real seconds). A
+ * backgrounded tab resumes with one huge frame; without this it would jump
+ * straight to the end.
  */
-const MAX_POINT_PLAYBACK_FRAMES = 500;
+const MAX_FRAME_SECONDS = 0.1;
 
 /**
- * Drives the scrubber + play/pause button in one of two modes: revealing
- * whole layers, or revealing individual moves ("points") for finer-grained
- * scrubbing within a layer. Switching modes preserves the relative position.
+ * Drives the scrubber + play/pause button. Play runs on a clock: the tool
+ * moves through each segment at its planned speed (times the playback speed),
+ * so short fast moves flash by and long slow ones take their time — the way
+ * the printer runs the file. The scrubber can step by time, by individual
+ * moves ("points") or by whole layers; all three share one position.
  */
 export function initPlayback(
   elements: PlaybackElements,
-  onChange: (mode: ScrubMode, index: number) => void,
+  onChange: (position: PlaybackPosition) => void,
 ): PlaybackController {
-  const { playPauseButton, scrubber, label, modeLayersRadio, modePointsRadio } = elements;
+  const { playPauseButton, scrubber, label, timeLabel, speedSelect, modeTimeRadio, modeLayersRadio, modePointsRadio } =
+    elements;
 
-  let layerCount = 0;
-  let moveCount = 0;
-  // The markup decides the default, so the radio and the scrubber can't disagree.
-  let mode: ScrubMode = modePointsRadio.checked ? 'points' : 'layers';
-  let currentIndex = 0;
+  let timeline: PlaybackTimeline | null = null;
+  let mode: ScrubMode = modeLayersRadio.checked ? 'layers' : modePointsRadio.checked ? 'points' : 'time';
+  let position: PlaybackPosition = { time: 0, moveIndex: -1, fraction: 1, playing: false };
   let playing = false;
-  let intervalId: ReturnType<typeof setInterval> | null = null;
+  let frameId: number | null = null;
+  let lastFrameAt = 0;
 
-  function totalFor(m: ScrubMode): number {
-    return m === 'layers' ? layerCount : moveCount;
+  function speed(): number {
+    const value = Number(speedSelect.value);
+    return Number.isFinite(value) && value > 0 ? value : 1;
   }
 
-  function updateLabel(): void {
-    const total = totalFor(mode);
-    const unit = mode === 'layers' ? 'Layer' : 'Point';
-    label.textContent = `${unit} ${total > 0 ? currentIndex + 1 : 0} / ${total}`;
+  function currentLayer(): number {
+    if (!timeline || position.moveIndex < 0) return 0;
+    return timeline.layerOfMove(position.moveIndex);
   }
 
-  function applyRange(): void {
-    scrubber.min = '0';
-    scrubber.max = String(Math.max(0, totalFor(mode) - 1));
+  function updateScrubberAndLabels(): void {
+    const total = timeline?.totalSeconds ?? 0;
+    const moveCount = timeline?.moveCount ?? 0;
+    const layerCount = timeline?.layerCount ?? 0;
+    switch (mode) {
+      case 'time':
+        scrubber.max = String(TIME_STEPS);
+        scrubber.value = String(total > 0 ? Math.round((position.time / total) * TIME_STEPS) : 0);
+        label.textContent = `Layer ${layerCount > 0 ? currentLayer() + 1 : 0} / ${layerCount}`;
+        break;
+      case 'points':
+        scrubber.max = String(Math.max(0, moveCount - 1));
+        scrubber.value = String(Math.max(0, position.moveIndex));
+        label.textContent = `Point ${moveCount > 0 ? position.moveIndex + 1 : 0} / ${moveCount}`;
+        break;
+      case 'layers':
+        scrubber.max = String(Math.max(0, layerCount - 1));
+        scrubber.value = String(currentLayer());
+        label.textContent = `Layer ${layerCount > 0 ? currentLayer() + 1 : 0} / ${layerCount}`;
+        break;
+    }
+    timeLabel.textContent = `${formatClock(position.time)} / ${formatClock(total)}`;
   }
 
-  function setIndex(index: number): void {
-    const total = totalFor(mode);
-    currentIndex = Math.max(0, Math.min(index, Math.max(0, total - 1)));
-    scrubber.value = String(currentIndex);
-    updateLabel();
-    onChange(mode, currentIndex);
+  function emit(): void {
+    position = { ...position, playing };
+    updateScrubberAndLabels();
+    onChange(position);
+  }
+
+  function goToTime(t: number): void {
+    if (!timeline) return;
+    const time = Math.max(0, Math.min(t, timeline.totalSeconds));
+    const located = timeline.locate(time);
+    position = { time, moveIndex: located.moveIndex, fraction: located.fraction, playing };
+    emit();
+  }
+
+  /** Reveal through the end of a move (complete). */
+  function goToMove(moveIndex: number): void {
+    if (!timeline) return;
+    const index = Math.max(-1, Math.min(moveIndex, timeline.moveCount - 1));
+    position = { time: timeline.moveEndTime(index), moveIndex: index, fraction: 1, playing };
+    emit();
+  }
+
+  function goToLayer(layerIndex: number): void {
+    if (!timeline) return;
+    const layer = Math.max(0, Math.min(layerIndex, timeline.layerCount - 1));
+    goToMove(timeline.layerEndMove(layer) - 1);
   }
 
   function stop(): void {
     playing = false;
     playPauseButton.textContent = 'Play';
-    if (intervalId !== null) {
-      clearInterval(intervalId);
-      intervalId = null;
+    playPauseButton.setAttribute('aria-pressed', 'false');
+    if (frameId !== null) {
+      cancelAnimationFrame(frameId);
+      frameId = null;
     }
   }
 
-  function playbackStride(): number {
-    if (mode === 'layers') return 1;
-    return Math.max(1, Math.ceil(moveCount / MAX_POINT_PLAYBACK_FRAMES));
+  function tick(now: number): void {
+    if (!playing || !timeline) return;
+    const dt = Math.min((now - lastFrameAt) / 1000, MAX_FRAME_SECONDS);
+    lastFrameAt = now;
+    const next = position.time + dt * speed();
+    if (next >= timeline.totalSeconds) {
+      goToTime(timeline.totalSeconds);
+      stop();
+      emit(); // final position, reported as not playing
+      return;
+    }
+    goToTime(next);
+    frameId = requestAnimationFrame(tick);
   }
 
   function play(): void {
-    const total = totalFor(mode);
-    if (total === 0) return;
-    if (currentIndex >= total - 1) currentIndex = -1; // restart from the bottom
+    if (!timeline || timeline.moveCount === 0) return;
+    if (position.time >= timeline.totalSeconds - 1e-9) {
+      position = { time: 0, moveIndex: -1, fraction: 1, playing: true };
+    }
     playing = true;
     playPauseButton.textContent = 'Pause';
-    intervalId = setInterval(() => {
-      if (currentIndex >= totalFor(mode) - 1) {
-        stop();
-        return;
-      }
-      setIndex(currentIndex + playbackStride());
-    }, FRAME_INTERVAL_MS);
+    playPauseButton.setAttribute('aria-pressed', 'true');
+    lastFrameAt = performance.now();
+    frameId = requestAnimationFrame(tick);
   }
 
-  function switchMode(next: ScrubMode): void {
+  function togglePlay(): void {
+    if (playing) {
+      stop();
+      emit();
+    } else {
+      play();
+    }
+  }
+
+  function setMode(next: ScrubMode): void {
     if (next === mode) return;
-    stop();
-    const prevTotal = totalFor(mode);
-    const progress = prevTotal > 1 ? currentIndex / (prevTotal - 1) : 0;
     mode = next;
-    applyRange();
-    setIndex(Math.round(progress * Math.max(0, totalFor(mode) - 1)));
+    updateScrubberAndLabels();
   }
 
-  playPauseButton.addEventListener('click', () => {
-    if (playing) stop();
-    else play();
-  });
+  playPauseButton.addEventListener('click', togglePlay);
 
   scrubber.addEventListener('input', () => {
     stop();
-    setIndex(Number(scrubber.value));
+    const value = Number(scrubber.value);
+    if (mode === 'time') goToTime(((timeline?.totalSeconds ?? 0) * value) / TIME_STEPS);
+    else if (mode === 'points') goToMove(value);
+    else goToLayer(value);
   });
 
-  modeLayersRadio.addEventListener('change', () => {
-    if (modeLayersRadio.checked) switchMode('layers');
-  });
-  modePointsRadio.addEventListener('change', () => {
-    if (modePointsRadio.checked) switchMode('points');
-  });
+  modeTimeRadio.addEventListener('change', () => modeTimeRadio.checked && setMode('time'));
+  modePointsRadio.addEventListener('change', () => modePointsRadio.checked && setMode('points'));
+  modeLayersRadio.addEventListener('change', () => modeLayersRadio.checked && setMode('layers'));
 
-  function setCounts(newLayerCount: number, newMoveCount: number): void {
+  function setTimeline(next: PlaybackTimeline, keepPosition = false): void {
+    const wasPlaying = playing;
+    const previous = position;
     stop();
-    layerCount = newLayerCount;
-    moveCount = newMoveCount;
-    applyRange();
-    setIndex(totalFor(mode) > 0 ? totalFor(mode) - 1 : 0);
+    const previousTimeline = timeline;
+    timeline = next;
+    scrubber.min = '0';
+    if (keepPosition && previousTimeline && previous.moveIndex >= 0 && previous.moveIndex < next.moveCount) {
+      // Same file, new estimate: stay on the same spot along the same move.
+      const start = next.moveStartTime(previous.moveIndex);
+      const end = next.moveEndTime(previous.moveIndex);
+      const time = start + (end - start) * previous.fraction;
+      position = { time, moveIndex: previous.moveIndex, fraction: previous.fraction, playing: false };
+      emit();
+      if (wasPlaying) play();
+      return;
+    }
+    goToMove(next.moveCount - 1);
   }
 
   function showLayer(layerIndex: number): void {
     stop();
     if (mode !== 'layers') {
       modeLayersRadio.checked = true;
-      switchMode('layers');
+      setMode('layers');
     }
-    setIndex(layerIndex);
+    goToLayer(layerIndex);
   }
 
   function showMove(moveIndex: number): void {
     stop();
     if (mode !== 'points') {
       modePointsRadio.checked = true;
-      switchMode('points');
+      setMode('points');
     }
-    setIndex(moveIndex);
+    goToMove(moveIndex);
   }
 
-  function dispose(): void {
-    stop();
-  }
-
-  return { setCounts, showLayer, showMove, dispose };
+  return {
+    setTimeline,
+    showLayer,
+    showMove,
+    togglePlay,
+    isPlaying: () => playing,
+    getPosition: () => position,
+    dispose: stop,
+  };
 }

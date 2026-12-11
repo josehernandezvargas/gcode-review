@@ -12,3 +12,7 @@ A standalone, browser-based viewer for reviewing G-code files.
 - **Edit and save a new version:** change, insert, delete or comment out
   lines and add notes in the inspector; the 3D view updates after each edit,
   and **Save as new version** downloads the result as `name_v2.gcode`.
+- **Playback and view controls:** time-based Play with an estimated clock,
+  firmware-style motion defaults for files without feed rates, view presets,
+  orthographic camera, layer range and visibility toggles. See
+  [`docs/playback-and-view.md`](docs/playback-and-view.md).

@@ -112,6 +112,14 @@
           </footer>
         </aside>
         <canvas id="scene-canvas"></canvas>
+        <div id="view-toolbar" role="toolbar" aria-label="View">
+          <button type="button" data-view="top" title="Top view (1)">Top</button>
+          <button type="button" data-view="front" title="Front view (2)">Front</button>
+          <button type="button" data-view="right" title="Right view (3)">Right</button>
+          <button type="button" data-view="iso" title="Isometric view (4)">Iso</button>
+          <button type="button" id="view-fit" title="Fit the model in view (0 or F)">Fit</button>
+          <button type="button" id="view-projection" aria-pressed="false" title="Orthographic projection (5)">Ortho</button>
+        </div>
         <aside id="sidebar">
           <button id="load-new">Load new .gcode</button>
           <div id="sidebar-content"></div>
@@ -132,14 +140,29 @@
           </section>
         </aside>
         <div id="controls">
-          <button id="play-pause">Play</button>
+          <button id="play-pause" aria-pressed="false" title="Play / pause (Space)">Play</button>
+          <select id="play-speed" aria-label="Playback speed" title="Playback speed relative to the estimated print time">
+            <option value="1">1×</option>
+            <option value="2">2×</option>
+            <option value="5">5×</option>
+            <option value="10">10×</option>
+            <option value="25">25×</option>
+            <option value="50">50×</option>
+            <option value="100">100×</option>
+            <option value="250">250×</option>
+            <option value="1000">1000×</option>
+            <option value="5000">5000×</option>
+          </select>
           <div id="scrub-mode" role="radiogroup" aria-label="Scrub by">
+            <label><input type="radio" name="scrub-mode" id="mode-time" /> Time</label>
             <label><input type="radio" name="scrub-mode" id="mode-points" checked /> Points</label>
             <label><input type="radio" name="scrub-mode" id="mode-layers" /> Layers</label>
           </div>
           <input id="layer-scrubber" type="range" min="0" max="0" value="0" />
           <span id="layer-label">Point 0 / 0</span>
-          <label><input id="toggle-travel" type="checkbox" checked /> Show travel</label>
+          <span id="play-time" title="Elapsed / total, estimated from the feed rates and the motion settings (Settings)">0:00 / 0:00</span>
+          <label><input id="toggle-extrusion" type="checkbox" checked /> Extrusion</label>
+          <label><input id="toggle-travel" type="checkbox" checked /> Travel</label>
           <label>
             Color by
             <select id="color-mode">
@@ -185,6 +208,16 @@
               <option value="fit-to-model">Fit to model</option>
             </select>
           </label>
+          <label title="Hide everything below this layer, to look inside the print">
+            Layers from
+            <input id="layer-from" type="range" min="0" max="0" step="1" value="0" />
+            <span id="layer-from-label">1</span>
+          </label>
+          <label title="Show only the layer playback or the scrubber has reached">
+            <input id="toggle-single-layer" type="checkbox" /> Single layer
+          </label>
+          <label><input id="toggle-axes" type="checkbox" checked /> Show axes</label>
+          <label><input id="toggle-plate" type="checkbox" checked /> Show plate &amp; grid</label>
           <label><input id="toggle-scale" type="checkbox" /> Show scale</label>
           <label><input id="toggle-bounding-box" type="checkbox" /> Show bounding box</label>
           <label><input id="toggle-issue-markers" type="checkbox" checked /> Highlight issues</label>
@@ -194,6 +227,32 @@
           <label title="Keep the tool centre point in view while playing or stepping through lines">
             <input id="opt-camera-follow" type="checkbox" /> Camera follows tool
           </label>
+          <fieldset id="motion-settings" class="settings-group">
+            <legend title="Used for the time estimate and playback. The file's own F words always win over the default feed rate.">
+              Time estimate (firmware defaults)
+            </legend>
+            <label title="Feed rate used until the file sets one with F">
+              Default feed
+              <input id="motion-default-feed" type="number" min="1" step="100" /> mm/min
+            </label>
+            <label title="Upper limit on any move's speed">
+              Max speed
+              <input id="motion-max-speed" type="number" min="1" step="10" /> mm/s
+            </label>
+            <label>
+              Acceleration
+              <input id="motion-acceleration" type="number" min="1" step="100" /> mm/s²
+            </label>
+            <label title="How much the firmware lets the nozzle cut a corner without stopping (Marlin default 0.013)">
+              Junction dev.
+              <input id="motion-junction-deviation" type="number" min="0.001" step="0.001" /> mm
+            </label>
+            <label title="Feed-rate override, like M220">
+              Speed factor
+              <input id="motion-speed-factor" type="number" min="1" step="5" /> %
+            </label>
+            <button id="motion-reset" type="button">Reset</button>
+          </fieldset>
         </div>
       </div>
     </div>
