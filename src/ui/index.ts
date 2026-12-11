@@ -15,4 +15,8 @@ export { initInspector } from './inspector';
 export type { InspectorController, InspectorElements, InspectorSource, LineContext } from './inspector';
 export { loadViewOptions, saveViewOptions, DEFAULT_VIEW_OPTIONS } from './view-options';
 export type { ViewOptions } from './view-options';
+export { initLineEditor } from './editor';
+export type { LineEditor, LineEditorElements, LineEditorHost } from './editor';
+export { EditBuffer, nextVersionName, toggleCommentOut } from './edit-buffer';
+export type { EditSummary } from './edit-buffer';
 export { initMotionSettings, loadMotionSettings } from './motion-settings';

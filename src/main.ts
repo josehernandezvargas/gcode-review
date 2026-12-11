@@ -37,6 +37,7 @@ import {
   initThemeToggle,
   resolveInitialTheme,
   initInspector,
+  initLineEditor,
   loadViewOptions,
   saveViewOptions,
   initMotionSettings,
@@ -45,6 +46,8 @@ import {
   type PlaybackPosition,
   type PlaybackTimeline,
 } from './ui';
+import { extractVertices, packToolpath, type AnalysisReport, type PackedToolpath } from './analysis';
+import { createLineInspector, type Bounds, type LineInspector, type Move, type ParseResult } from './parser';
 import {
   extractVertices,
   packToolpath,
@@ -445,7 +448,106 @@ const inspector = initInspector(
     selectingFromInspector = false;
     updateCurrentLineVisuals(line);
   },
+  (line) => lineEditor.showLine(line),
 );
+
+// ---- Editing: change lines, add notes, save a new version ---------------------------
+
+/** Explains lines of the text as it stands now; rebuilt after each edit (it caches modal state). */
+let explainer: LineInspector | null = null;
+/** Bumped per re-parse, so a slow parse of older text never overwrites a newer one. */
+let reparseSeq = 0;
+let reparseTimer: ReturnType<typeof setTimeout> | null = null;
+const REPARSE_DELAY_MS = 250;
+
+const lineEditor = initLineEditor(
+  {
+    form: document.getElementById('inspector-edit') as HTMLFormElement,
+    input: document.getElementById('inspector-edit-input') as HTMLInputElement,
+    insertButton: document.getElementById('edit-insert') as HTMLButtonElement,
+    noteButton: document.getElementById('edit-note') as HTMLButtonElement,
+    commentButton: document.getElementById('edit-comment') as HTMLButtonElement,
+    deleteButton: document.getElementById('edit-delete') as HTMLButtonElement,
+    summary: document.getElementById('edit-summary') as HTMLElement,
+    undoButton: document.getElementById('edit-undo') as HTMLButtonElement,
+    redoButton: document.getElementById('edit-redo') as HTMLButtonElement,
+    revertButton: document.getElementById('edit-revert') as HTMLButtonElement,
+    saveButton: document.getElementById('edit-save') as HTMLButtonElement,
+  },
+  {
+    currentLine: () => inspector.getCurrentLine(),
+    onEdit(focusLine) {
+      const buffer = lineEditor.buffer();
+      if (!buffer) return;
+      explainer = createLineInspector(buffer.lines);
+      inspector.linesChanged(focusLine);
+      scheduleReparse();
+    },
+    fileName: () => currentFileName,
+    onSaved(fileName) {
+      currentFileName = fileName;
+      applyBuildVolume(true); // repaints the sidebar's file name
+    },
+  },
+);
+
+/** Re-parses the edited text off the main thread, then redraws without moving the camera. */
+function scheduleReparse(): void {
+  if (reparseTimer) clearTimeout(reparseTimer);
+  lineEditor.setBusy(true);
+  reparseTimer = setTimeout(() => {
+    reparseTimer = null;
+    const buffer = lineEditor.buffer();
+    if (!buffer) return;
+    const seq = ++reparseSeq;
+    parseGCodeFile(new File([buffer.toText()], currentFileName))
+      .then((result) => {
+        if (seq !== reparseSeq) return;
+        showParsedResult(result, false);
+        lineEditor.setBusy(false);
+      })
+      .catch((err: unknown) => {
+        if (seq !== reparseSeq) return;
+        lineEditor.setBusy(false);
+        console.error('Re-parse after edit failed', err);
+      });
+  }, REPARSE_DELAY_MS);
+}
+
+const inspectorListEl = document.getElementById('inspector-list') as HTMLElement;
+// Enter or F2 on the list jumps into the edit field for the current line.
+inspectorListEl.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== 'F2') return;
+  event.preventDefault();
+  if (inspectorPanel.hidden) return;
+  lineEditor.focusInput();
+});
+
+document.addEventListener('keydown', (event) => {
+  if (viewer.hidden || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+  const key = event.key.toLowerCase();
+  if (key === 's') {
+    event.preventDefault();
+    void lineEditor.save();
+    return;
+  }
+  // Text fields keep their own undo.
+  const target = event.target as HTMLElement;
+  if (target.closest('input, select, textarea, [contenteditable]')) return;
+  if (key === 'z' && !event.shiftKey) {
+    event.preventDefault();
+    lineEditor.undo();
+  } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+    event.preventDefault();
+    lineEditor.redo();
+  }
+});
+
+window.addEventListener('beforeunload', (event) => {
+  if (!lineEditor.isDirty()) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
 
 function setInspectorOpen(open: boolean): void {
   inspectorPanel.hidden = !open;
@@ -603,6 +705,7 @@ function selectedMachine(): MachineProfile | undefined {
 }
 
 /** Applies the currently selected machine (or "fit to model") to the scene and refreshes the sidebar warning. */
+function applyBuildVolume(keepCamera = false): void {
 function applyBuildVolume(reframe = true): void {
   if (!currentResult) return;
   const machine = selectedMachine();
@@ -613,6 +716,7 @@ function applyBuildVolume(reframe = true): void {
     estimatedSeconds: currentTimeline?.totalSeconds,
     movesUsingDefaultFeed: currentTimeline?.movesUsingDefaultFeed,
   });
+  viewerScene.setBuildVolume({ bounds: printBounds(currentResult), machine, keepCamera });
   if (reframe) viewerScene.setBuildVolume({ bounds: printBounds(currentResult), machine });
 }
 
@@ -733,15 +837,36 @@ function outOfBoundsWarning(bounds: Bounds, machine: MachineProfile | undefined)
 }
 
 async function loadFile(file: File): Promise<void> {
+  // eslint-disable-next-line no-alert
+  if (lineEditor.isDirty() && !confirm('You have unsaved edits. Open the new file and discard them?')) return;
   // The worker parses; the inspector needs the raw lines on this side. Both
   // split on the same pattern, so Move.line indexes these lines directly.
   const [result, text] = await Promise.all([parseGCodeFile(file), file.text()]);
-  const lines = text.split(/\r?\n/);
-  currentResult = result;
+  if (reparseTimer) clearTimeout(reparseTimer);
+  reparseSeq++; // drop any re-parse of the previous file still in flight
+  lineEditor.setBusy(false);
+  const buffer = lineEditor.load(text);
+  explainer = createLineInspector(buffer.lines);
   currentMoveIndex = -1;
-  const explainer = createLineInspector(lines);
-  inspector.setSource({ lines, explain: (i) => explainer.explain(i), context: lineContext });
   currentFileName = file.name;
+  inspector.setSource({
+    lines: buffer.lines,
+    explain: (i) => explainer!.explain(i),
+    context: lineContext,
+    isEdited: (i) => buffer.isEdited(i),
+    isNew: (i) => buffer.isNew(i),
+  });
+  showParsedResult(result, true);
+}
+
+/**
+ * Puts a parse result on screen. `fresh` is a newly opened file: detect its
+ * machine, size the bead sliders and frame the camera. Otherwise it's the
+ * same file re-parsed after an edit: keep the user's machine, slider values,
+ * camera and position in the file, and only swap the geometry.
+ */
+function showParsedResult(result: ParseResult, fresh: boolean): void {
+  currentResult = result;
   currentReport = null;
 
   if (currentToolpath) {
@@ -761,28 +886,36 @@ async function loadFile(file: File): Promise<void> {
   currentToolpath.setColorMode(colorModeSelect.value as ColorMode);
   currentToolpath.setRenderMode(renderModeSelect.value as RenderMode);
 
-  // Prefer the file's own declared bead width/layer height, then sizes
-  // measured from its geometry, over whatever a previous file left behind.
-  const { beadWidthMm, layerHeightMm } = resolveBeadSize(result, profile);
-  currentDerivedBeadWidthMm = isBeadWidthDerived(result) ? beadWidthMm : undefined;
-  configureSlider(extrusionWidthSlider, extrusionWidthLabel, profile.beadWidth, beadWidthMm);
-  currentToolpath.setExtrusionWidth(beadWidthMm);
-  configureSlider(layerHeightSlider, layerHeightLabel, profile.layerHeight, layerHeightMm);
-  currentToolpath.setLayerHeight(layerHeightMm);
+  if (fresh) {
+    // Prefer the file's own declared bead width/layer height, then sizes
+    // measured from its geometry, over whatever a previous file left behind.
+    const { beadWidthMm, layerHeightMm } = resolveBeadSize(result, profile);
+    currentDerivedBeadWidthMm = isBeadWidthDerived(result) ? beadWidthMm : undefined;
+    configureSlider(extrusionWidthSlider, extrusionWidthLabel, profile.beadWidth, beadWidthMm);
+    configureSlider(layerHeightSlider, layerHeightLabel, profile.layerHeight, layerHeightMm);
 
-  // A build volume declared in the file's header beats preset matching by name.
-  fileDeclaredMachine = machineFromMetadata(result.metadata) ?? null;
-  updateFileDeclaredMachineOption();
-  if (!fileDeclaredMachine && result.metadata.machineName) {
-    const matched = findMachineByName(result.metadata.machineName);
-    if (matched) machineSelect.value = matched.id;
+    // A build volume declared in the file's header beats preset matching by name.
+    fileDeclaredMachine = machineFromMetadata(result.metadata) ?? null;
+    updateFileDeclaredMachineOption();
+    if (!fileDeclaredMachine && result.metadata.machineName) {
+      const matched = findMachineByName(result.metadata.machineName);
+      if (matched) machineSelect.value = matched.id;
+    }
+    fitToModelIfPresetTooSmall(result);
   }
-  fitToModelIfPresetTooSmall(result);
+  currentToolpath.setExtrusionWidth(Number(extrusionWidthSlider.value));
+  currentToolpath.setLayerHeight(Number(layerHeightSlider.value));
 
   packed = packToolpath(result.moves, result.layers);
   measureTool.setVertices(extractVertices(packed));
   measureTool.setSceneSize(sceneSize());
 
+  applyBuildVolume(!fresh);
+  // After an edit, resetting the scrubber mustn't drag the inspector's selection to the end.
+  const editedLine = fresh ? -1 : inspector.getCurrentLine();
+  selectingFromInspector = !fresh;
+  playback.setCounts(result.layers.length, result.moves.length);
+  selectingFromInspector = false;
   currentTimeline = computeTimeline(result.moves, motionSettings);
 
   layerFromSlider.max = String(Math.max(0, result.layers.length - 1));
@@ -795,10 +928,23 @@ async function loadFile(file: File): Promise<void> {
   refreshBoundingBox();
   runAnalysis();
 
-  startScreen.hidden = true;
-  viewer.hidden = false;
-  viewerScene.resize();
-  if (!inspectorPanel.hidden) inspector.refresh();
+  if (fresh) {
+    startScreen.hidden = true;
+    viewer.hidden = false;
+    viewerScene.resize();
+    if (!inspectorPanel.hidden) inspector.refresh();
+    return;
+  }
+
+  // After an edit: show the toolpath as it stands once the edited line has run,
+  // and refresh the explanation with the new line → move mapping.
+  if (editedLine >= 0) {
+    selectingFromInspector = true;
+    playback.showMove(lastMoveAtOrBefore(result.moves, editedLine));
+    selectingFromInspector = false;
+    updateCurrentLineVisuals(editedLine);
+  }
+  inspector.refreshDetail();
 }
 
 function animate(): void {

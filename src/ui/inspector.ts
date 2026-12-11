@@ -37,6 +37,10 @@ export interface InspectorSource {
   lines: readonly string[];
   explain(lineIndex: number): LineExplanation;
   context(lineIndex: number): LineContext;
+  /** Line differs from the file as loaded/saved — drawn with an "edited" gutter mark. */
+  isEdited?(lineIndex: number): boolean;
+  /** Line was added in the viewer (a stronger mark than edited). */
+  isNew?(lineIndex: number): boolean;
 }
 
 export interface InspectorController {
@@ -46,6 +50,13 @@ export interface InspectorController {
   getCurrentLine(): number;
   /** Call after the panel is shown — a hidden list has no height to fill. */
   refresh(): void;
+  /**
+   * The source's lines changed in place (edited, inserted, removed): re-measure
+   * and repaint without jumping to the top. `focusLine` becomes current.
+   */
+  linesChanged(focusLine: number): void;
+  /** Repaints the detail pane, e.g. once a re-parse brings fresh line context. */
+  refreshDetail(): void;
 }
 
 /** Must match `.inspector-row` height in style.css. */
@@ -124,6 +135,8 @@ function detailHtml(lineIndex: number, raw: string, ex: LineExplanation, ctx: Li
 export function initInspector(
   elements: InspectorElements,
   onSelect: (lineIndex: number) => void,
+  /** Fires whenever the current line changes, however it changed (-1 = none). */
+  onCurrentChange?: (lineIndex: number) => void,
 ): InspectorController {
   const { list, detail, gotoForm, gotoInput, searchInput, searchPrev, searchNext, searchStatus } = elements;
 
@@ -156,8 +169,9 @@ export function initInspector(
     const html: string[] = [];
     for (let i = from; i < to; i++) {
       const raw = source!.lines[i];
+      const mark = source!.isNew?.(i) ? ' is-new' : source!.isEdited?.(i) ? ' is-edited' : '';
       html.push(
-        `<div class="inspector-row${i === current ? ' is-current' : ''}" role="option" aria-selected="${i === current}" data-line="${i}" style="top:${i * ROW_HEIGHT}px">` +
+        `<div class="inspector-row${i === current ? ' is-current' : ''}${mark}" role="option" aria-selected="${i === current}" data-line="${i}" style="top:${i * ROW_HEIGHT}px">` +
           `<span class="ln" style="min-width:${gutterDigits + 1}ch">${i + 1}</span><span class="code">${codeHtml(raw)}</span></div>`,
       );
     }
@@ -201,6 +215,7 @@ export function initInspector(
     if (scroll) scrollToLine(clamped);
     renderRows(true);
     renderDetail();
+    onCurrentChange?.(current);
   }
 
   function select(lineIndex: number): void {
@@ -282,6 +297,19 @@ export function initInspector(
     list.scrollTop = 0;
     renderRows(true);
     renderDetail();
+    onCurrentChange?.(current);
+  }
+
+  function linesChanged(focusLine: number): void {
+    if (!source) return;
+    spacer.style.height = `${lineCount() * ROW_HEIGHT}px`;
+    gotoInput.max = String(lineCount());
+    gotoInput.placeholder = lineCount() > 0 ? `1–${lineCount()}` : 'Line';
+    current = Math.max(0, Math.min(focusLine, lineCount() - 1));
+    scrollToLine(current);
+    renderRows(true);
+    renderDetail();
+    onCurrentChange?.(current);
   }
 
   function refresh(): void {
@@ -291,5 +319,12 @@ export function initInspector(
 
   renderDetail();
 
-  return { setSource, setCurrentLine, getCurrentLine: () => current, refresh };
+  return {
+    setSource,
+    setCurrentLine,
+    getCurrentLine: () => current,
+    refresh,
+    linesChanged,
+    refreshDetail: renderDetail,
+  };
 }

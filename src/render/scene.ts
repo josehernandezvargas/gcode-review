@@ -9,6 +9,8 @@ export interface BuildVolumeOptions {
   bounds: Bounds;
   /** Omit (or leave undefined) to size the plate to the model's own bounds instead of a fixed machine volume. */
   machine?: MachineProfile;
+  /** Rebuild the plate/grid but leave the camera where the user put it (e.g. after an edit re-parse). */
+  keepCamera?: boolean;
 }
 
 export type ViewPreset = 'top' | 'front' | 'right' | 'iso';
@@ -139,6 +141,7 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
   function setBuildVolume(options: BuildVolumeOptions): void {
     currentOptions = options;
     const frame = buildScenery(options);
+    if (options.keepCamera) return;
     // Height counts towards framing whether or not a machine is selected — a
     // headless file can be a 500mm-tall column on a narrow footprint. Orbiting
     // around mid-height rather than the plate keeps a tall print centred

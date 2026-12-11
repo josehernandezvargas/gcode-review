@@ -54,6 +54,9 @@
   --code-meta: #6e6e6e; /* N line numbers, *checksums, gutter */
   --row-current: rgba(0, 255, 162, 0.12); /* matches the 3D highlight in colors.ts */
   --row-current-edge: #00ffa2;
+  --line-edited: #e2a33b; /* gutter mark: line changed in the viewer */
+  --line-new: #6cc04a; /* gutter mark: line added in the viewer */
+  --edit-pending: rgba(226, 163, 59, 0.16); /* edit field holds text not applied yet */
 }
 
 :root[data-theme='light'] {
@@ -94,6 +97,9 @@
   --code-meta: #8c959f;
   --row-current: rgba(0, 163, 118, 0.12);
   --row-current-edge: #00a376;
+  --line-edited: #b26b00;
+  --line-new: #2f8a1d;
+  --edit-pending: rgba(178, 107, 0, 0.1);
 }
 
 /* ---- Base ------------------------------------------------------------------ */
@@ -975,4 +981,88 @@ select:focus-visible,
   display: flex;
   align-items: center;
   gap: 0.35rem;
+}
+
+/* ---- Inspector: editing ---------------------------------------------------------- */
+
+.inspector-row.is-edited .ln {
+  color: var(--line-edited);
+  box-shadow: inset -2px 0 0 var(--line-edited);
+}
+
+.inspector-row.is-new .ln {
+  color: var(--line-new);
+  box-shadow: inset -2px 0 0 var(--line-new);
+}
+
+.inspector-edits {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.edit-summary {
+  flex: 1;
+  min-width: 6rem;
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.edit-summary.is-dirty {
+  color: var(--line-edited);
+}
+
+#inspector button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#inspector button.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+#inspector button.is-danger:not(:disabled):hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.inspector-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+#inspector-edit-input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 0.3rem 0.45rem;
+}
+
+#inspector-edit-input.is-pending {
+  border-color: var(--line-edited);
+  background: var(--edit-pending);
+}
+
+#inspector-edit-input:disabled {
+  opacity: 0.6;
+}
+
+.inspector-edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  width: 100%;
 }
