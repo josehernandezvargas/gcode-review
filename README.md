@@ -9,3 +9,7 @@ A standalone, browser-based viewer for reviewing G-code files.
 - **G-code inspector:** an optional side panel (Inspector button, or press `I`)
   listing the file line by line with syntax colours, go-to-line, find, and an
   explanation of each line. See [`docs/inspector.md`](docs/inspector.md).
+- **Playback and view controls:** time-based Play with an estimated clock,
+  firmware-style motion defaults for files without feed rates, view presets,
+  orthographic camera, layer range and visibility toggles. See
+  [`docs/playback-and-view.md`](docs/playback-and-view.md).

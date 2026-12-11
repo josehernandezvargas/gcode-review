@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { SCENE_THEMES, type SceneTheme, type Theme } from './colors';
 import type { Bounds } from '../parser';
 import type { MachineProfile } from './machines';
-import { disposeObjectTree, makeLabelSprite, setLabelHeight } from './labels';
+import { disposeObjectTree, makeLabel, setLabelHeight } from './labels';
 
 export interface BuildVolumeOptions {
   bounds: Bounds;
@@ -11,11 +11,25 @@ export interface BuildVolumeOptions {
   machine?: MachineProfile;
 }
 
+export type ViewPreset = 'top' | 'front' | 'right' | 'iso';
+export type Projection = 'perspective' | 'orthographic';
+export type ViewerCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
+
 export interface ViewerScene {
   scene: THREE.Scene;
-  camera: THREE.PerspectiveCamera;
+  /** The active camera — it changes object when switching projection, so don't cache it. */
+  getCamera(): ViewerCamera;
   renderer: THREE.WebGLRenderer;
   controls: OrbitControls;
+  /** Looks at the model from a standard direction, framing its bounds. */
+  setView(preset: ViewPreset): void;
+  /** Re-frames the model's bounds from the current viewing direction. */
+  fitToModel(): void;
+  setProjection(projection: Projection): void;
+  getProjection(): Projection;
+  setAxesVisible(show: boolean): void;
+  /** Build plate, grid and machine volume box. */
+  setPlateVisible(show: boolean): void;
   /** Sizes/positions the build plate + grid, either fit to the model's own bounds or to a fixed machine volume. */
   setBuildVolume(options: BuildVolumeOptions): void;
   setScaleVisible(show: boolean): void;
@@ -67,13 +81,16 @@ function buildScaleGroup(sizeX: number, minWorldX: number, frontWorldZ: number, 
   lineGeometry.setAttribute('position', new THREE.Float32BufferAttribute(linePoints, 3));
   group.add(new THREE.LineSegments(lineGeometry, new THREE.LineBasicMaterial({ color })));
 
-  const labelHeight = Math.max(sizeX, 1) * 0.05;
-  for (const x of tickPositions) {
-    const sprite = makeLabelSprite(`${Math.round(x)}mm`, color);
-    setLabelHeight(sprite, labelHeight);
-    sprite.position.set(minWorldX + x, tickHeight * 2.5, frontWorldZ);
-    group.add(sprite);
-  }
+  // Sized to the tick spacing so neighbouring numbers never run into each
+  // other; only the last tick carries the unit.
+  const labelHeight = Math.min(interval * 0.25, Math.max(sizeX, 1) * 0.04);
+  tickPositions.forEach((x, index) => {
+    const last = index === tickPositions.length - 1;
+    const label = makeLabel(`${Math.round(x)}${last ? ' mm' : ''}`, color);
+    setLabelHeight(label, labelHeight);
+    label.position.set(minWorldX + x, tickHeight + labelHeight * 0.8, frontWorldZ);
+    group.add(label);
+  });
 
   return group;
 }
@@ -83,21 +100,33 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
   const scene = new THREE.Scene();
   const background = new THREE.Color(palette.background);
   scene.background = background;
-  scene.add(new THREE.AxesHelper(50));
+  const axes = new THREE.AxesHelper(50);
+  scene.add(axes);
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
 
   const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
   keyLight.position.set(1, 2, 1); // gives tube geometry a visible highlight/shadow side
   scene.add(keyLight);
 
-  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 20000);
-  camera.position.set(150, 150, 150);
+  const perspectiveCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 20000);
+  perspectiveCamera.position.set(150, 150, 150);
+  // Orthographic frustum is sized in world units by `orthoHeight` / zoom; the
+  // near/far span is symmetric so orbiting never clips the model.
+  const orthographicCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, -50000, 50000);
+  let orthoHeight = 200;
+  let camera: ViewerCamera = perspectiveCamera;
 
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  // The layer-range view clips the toolpath's materials with a plane.
+  renderer.localClippingEnabled = true;
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
+
+  /** Size and centre (scene coordinates) of the printed part, for view presets and Fit. */
+  let modelFrame = { center: new THREE.Vector3(), radius: 100 };
+  let plateVisible = true;
 
   let buildPlate: THREE.Mesh | null = null;
   let grid: THREE.GridHelper | null = null;
@@ -115,13 +144,116 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
     // around mid-height rather than the plate keeps a tall print centred
     // instead of stacked against the top of the viewport.
     const distance = Math.max(frame.sizeX, frame.sizeY, frame.sizeZ, 100) * 1.2;
+    const { bounds } = options;
+    const modelSize = new THREE.Vector3(
+      bounds.max.x - bounds.min.x,
+      bounds.max.z - bounds.min.z,
+      bounds.max.y - bounds.min.y,
+    );
+    modelFrame = {
+      center: new THREE.Vector3(
+        (bounds.min.x + bounds.max.x) / 2,
+        (bounds.min.z + bounds.max.z) / 2,
+        -(bounds.min.y + bounds.max.y) / 2,
+      ),
+      radius: Math.max(modelSize.length() / 2, 1),
+    };
     camera.position.set(
       frame.centerX + distance * 0.7,
       frame.centerHeight + distance * 0.6,
       frame.centerZ + distance * 0.7,
     );
     controls.target.set(frame.centerX, frame.centerHeight, frame.centerZ);
+    // Ortho shows the same framing: visible height = what the perspective view sees at the target.
+    orthoHeight =
+      2 * camera.position.distanceTo(controls.target) * Math.tan(THREE.MathUtils.degToRad(perspectiveCamera.fov / 2));
+    orthographicCamera.zoom = 1;
+    updateProjection();
     controls.update();
+  }
+
+  /** Directions are from the target towards the camera, scene coordinates (Y up, -Z = G-code +Y). */
+  const PRESET_DIRECTIONS: Record<ViewPreset, THREE.Vector3> = {
+    top: new THREE.Vector3(0, 1, 0),
+    front: new THREE.Vector3(0, 0, 1), // looking towards +Y in G-code, i.e. from the front of the plate
+    right: new THREE.Vector3(1, 0, 0),
+    iso: new THREE.Vector3(1, 0.8, 1).normalize(),
+  };
+
+  function frameFrom(direction: THREE.Vector3): void {
+    following = false;
+    const { center, radius } = modelFrame;
+    const fov = THREE.MathUtils.degToRad(perspectiveCamera.fov);
+    const aspect = perspectiveCamera.aspect || 1;
+    // Distance at which a sphere around the model fits both vertically and horizontally.
+    const fitHeight = radius / Math.sin(fov / 2);
+    const fitWidth = radius / Math.sin(Math.atan(Math.tan(fov / 2) * aspect));
+    const distance = Math.max(fitHeight, fitWidth) * 1.05;
+    controls.target.copy(center);
+    camera.position.copy(center).addScaledVector(direction, distance);
+    // Top view looks straight down; keep G-code +Y pointing up the screen.
+    camera.up.set(0, 1, 0);
+    if (Math.abs(direction.y) > 0.999) {
+      camera.position.addScaledVector(new THREE.Vector3(0, 0, 1), distance * 1e-4);
+    }
+    orthoHeight = (radius * 2 * 1.1) / Math.min(1, aspect);
+    orthographicCamera.zoom = 1;
+    updateProjection();
+    camera.lookAt(center);
+    controls.update();
+  }
+
+  function setView(preset: ViewPreset): void {
+    frameFrom(PRESET_DIRECTIONS[preset]);
+  }
+
+  function fitToModel(): void {
+    const direction = new THREE.Vector3().subVectors(camera.position, controls.target);
+    if (direction.lengthSq() < 1e-12) direction.copy(PRESET_DIRECTIONS.iso);
+    frameFrom(direction.normalize());
+  }
+
+  function updateProjection(): void {
+    const aspect = perspectiveCamera.aspect || 1;
+    orthographicCamera.left = (-orthoHeight * aspect) / 2;
+    orthographicCamera.right = (orthoHeight * aspect) / 2;
+    orthographicCamera.top = orthoHeight / 2;
+    orthographicCamera.bottom = -orthoHeight / 2;
+    orthographicCamera.updateProjectionMatrix();
+    perspectiveCamera.updateProjectionMatrix();
+  }
+
+  function setProjection(projection: Projection): void {
+    const next = projection === 'orthographic' ? orthographicCamera : perspectiveCamera;
+    if (next === camera) return;
+    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(perspectiveCamera.fov / 2));
+    const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
+    const distance = offset.length() || 1;
+    if (next === orthographicCamera) {
+      // Same apparent size at the orbit target.
+      orthoHeight = 2 * distance * tanHalfFov;
+      orthographicCamera.zoom = 1;
+    } else {
+      // Pull the perspective camera back to where it sees what the ortho view showed.
+      const visibleHeight = orthoHeight / orthographicCamera.zoom;
+      offset.setLength(visibleHeight / (2 * tanHalfFov));
+    }
+    next.position.copy(controls.target).add(offset);
+    next.up.copy(camera.up);
+    camera = next;
+    controls.object = camera;
+    updateProjection();
+    camera.lookAt(controls.target);
+    controls.update();
+  }
+
+  function setAxesVisible(show: boolean): void {
+    axes.visible = show;
+  }
+
+  function setPlateVisible(show: boolean): void {
+    plateVisible = show;
+    for (const object of [buildPlate, grid, volumeBox]) if (object) object.visible = show;
   }
 
   function setTheme(theme: Theme): void {
@@ -201,6 +333,7 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
     );
     plate.rotation.x = -Math.PI / 2;
     plate.position.set(centerX, 0, centerZ);
+    plate.visible = plateVisible;
     buildPlate = plate;
     scene.add(plate);
 
@@ -212,6 +345,7 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
     const divisions = Math.max(2, Math.round(gridSize / cellSize));
     const gridHelper = new THREE.GridHelper(gridSize, divisions, palette.gridMajor, palette.gridMinor);
     gridHelper.position.set(centerX, 0, centerZ);
+    gridHelper.visible = plateVisible;
     grid = gridHelper;
     scene.add(gridHelper);
 
@@ -226,6 +360,7 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
         new THREE.LineBasicMaterial({ color: palette.volumeBox, transparent: true, opacity: 0.6 }),
       );
       box.position.set(centerX, sizeZ / 2, centerZ);
+      box.visible = plateVisible;
       volumeBox = box;
       scene.add(box);
     }
@@ -247,8 +382,8 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
     // (inspector, sidebar) and the controls bar around it.
     const width = canvas.clientWidth || window.innerWidth;
     const height = canvas.clientHeight || window.innerHeight;
-    camera.aspect = width / (height || 1);
-    camera.updateProjectionMatrix();
+    perspectiveCamera.aspect = width / (height || 1);
+    updateProjection();
     renderer.setSize(width, height, false);
   }
 
@@ -294,5 +429,23 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
 
   resize();
 
-  return { scene, camera, renderer, controls, setBuildVolume, setScaleVisible, setTheme, resize, render, setFollowPoint, dispose };
+  return {
+    scene,
+    getCamera: () => camera,
+    renderer,
+    controls,
+    setView,
+    fitToModel,
+    setProjection,
+    getProjection: () => (camera === orthographicCamera ? 'orthographic' : 'perspective'),
+    setAxesVisible,
+    setPlateVisible,
+    setBuildVolume,
+    setScaleVisible,
+    setTheme,
+    resize,
+    render,
+    setFollowPoint,
+    dispose,
+  };
 }

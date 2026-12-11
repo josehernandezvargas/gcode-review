@@ -10,3 +10,5 @@ export type {
   IssueGroup,
   IssueKind,
 } from './types';
+export { computeTimeline, locateTime, moveEndTime, formatClock, DEFAULT_MOTION_SETTINGS } from './timing';
+export type { MotionSettings, MotionTimeline, TimelinePosition } from './timing';

@@ -24,6 +24,7 @@ import {
   type Toolpath,
   type MachineProfile,
   type SliderRange,
+  type ViewPreset,
 } from './render';
 import {
   initDropZone,
@@ -38,10 +39,23 @@ import {
   initInspector,
   loadViewOptions,
   saveViewOptions,
+  initMotionSettings,
   type AnalysisStatus,
   type LineContext,
+  type PlaybackPosition,
+  type PlaybackTimeline,
 } from './ui';
-import { extractVertices, packToolpath, type AnalysisReport, type PackedToolpath } from './analysis';
+import {
+  extractVertices,
+  packToolpath,
+  computeTimeline,
+  locateTime,
+  moveEndTime,
+  type AnalysisReport,
+  type MotionSettings,
+  type MotionTimeline,
+  type PackedToolpath,
+} from './analysis';
 import { createLineInspector, type Bounds, type Move, type ParseResult } from './parser';
 
 const startScreen = document.getElementById('start-screen') as HTMLElement;
@@ -56,7 +70,20 @@ const layerScrubber = document.getElementById('layer-scrubber') as HTMLInputElem
 const layerLabel = document.getElementById('layer-label') as HTMLElement;
 const modeLayersRadio = document.getElementById('mode-layers') as HTMLInputElement;
 const modePointsRadio = document.getElementById('mode-points') as HTMLInputElement;
+const modeTimeRadio = document.getElementById('mode-time') as HTMLInputElement;
+const playSpeedSelect = document.getElementById('play-speed') as HTMLSelectElement;
+const playTimeLabel = document.getElementById('play-time') as HTMLElement;
 const toggleTravel = document.getElementById('toggle-travel') as HTMLInputElement;
+const toggleExtrusion = document.getElementById('toggle-extrusion') as HTMLInputElement;
+const toggleAxes = document.getElementById('toggle-axes') as HTMLInputElement;
+const togglePlate = document.getElementById('toggle-plate') as HTMLInputElement;
+const layerFromSlider = document.getElementById('layer-from') as HTMLInputElement;
+const layerFromLabel = document.getElementById('layer-from-label') as HTMLElement;
+const toggleSingleLayer = document.getElementById('toggle-single-layer') as HTMLInputElement;
+const viewToolbar = document.getElementById('view-toolbar') as HTMLElement;
+const viewFitButton = document.getElementById('view-fit') as HTMLButtonElement;
+const viewProjectionButton = document.getElementById('view-projection') as HTMLButtonElement;
+const motionResetButton = document.getElementById('motion-reset') as HTMLButtonElement;
 const colorModeSelect = document.getElementById('color-mode') as HTMLSelectElement;
 const settingsToggle = document.getElementById('settings-toggle') as HTMLButtonElement;
 const settingsPanel = document.getElementById('settings-panel') as HTMLElement;
@@ -130,9 +157,11 @@ let boundingBox: Annotation | null = null;
 let issueMarkers: Annotation | null = null;
 let currentReport: AnalysisReport | null = null;
 let pendingAnalysis: { cancel(): void } | null = null;
+/** Estimated move timing for the loaded file, from the motion settings. */
+let currentTimeline: MotionTimeline | null = null;
 
 const measureTool = createMeasureTool(
-  viewerScene.camera,
+  () => viewerScene.getCamera(),
   (state) => renderMeasurePanel(measureReadout, state),
   initialTheme,
 );
@@ -154,24 +183,146 @@ initThemeToggle(document.querySelectorAll<HTMLButtonElement>('.theme-toggle'), (
   refreshBoundingBox();
 });
 
+const viewOptions = loadViewOptions();
+
+playSpeedSelect.value = String(viewOptions.playbackSpeed);
+if (playSpeedSelect.value === '') playSpeedSelect.value = '10';
+playSpeedSelect.addEventListener('change', () => {
+  viewOptions.playbackSpeed = Number(playSpeedSelect.value);
+  saveViewOptions(viewOptions);
+});
+
 const playback = initPlayback(
-  { playPauseButton, scrubber: layerScrubber, label: layerLabel, modeLayersRadio, modePointsRadio },
-  (mode, index) => {
+  {
+    playPauseButton,
+    scrubber: layerScrubber,
+    label: layerLabel,
+    timeLabel: playTimeLabel,
+    speedSelect: playSpeedSelect,
+    modeTimeRadio,
+    modeLayersRadio,
+    modePointsRadio,
+  },
+  (position: PlaybackPosition) => {
     if (currentToolpath) {
-      if (mode === 'layers') {
-        currentToolpath.setVisibleThroughLayer(index);
-        currentToolpath.setPointMarkerVisible(false);
-      } else {
-        currentToolpath.setVisibleThroughMove(index);
-        currentToolpath.setPointMarkerVisible(true);
-      }
+      currentToolpath.setProgress(position.moveIndex, position.fraction);
+      // The tool marker belongs to point/time stepping and to Play; whole-layer scrubbing doesn't need it.
+      currentToolpath.setPointMarkerVisible(position.playing || !modeLayersRadio.checked);
     }
     syncMeasureVisibility();
-    if (!currentResult) return;
-    const moveIndex = mode === 'layers' ? (currentResult.layers[index]?.endMove ?? 0) - 1 : index;
-    onPlaybackMove(moveIndex);
+    onPlaybackMove(position.moveIndex);
+    if (toggleSingleLayer.checked) updateLayerClip();
   },
 );
+
+/** Adapts the estimated timeline + layer table to what playback needs. */
+function playbackTimeline(result: ParseResult, timeline: MotionTimeline): PlaybackTimeline {
+  return {
+    totalSeconds: timeline.totalSeconds,
+    moveCount: result.moves.length,
+    layerCount: result.layers.length,
+    locate: (t) => locateTime(timeline, t),
+    moveEndTime: (i) => moveEndTime(timeline, i),
+    moveStartTime: (i) => timeline.startTime[Math.max(0, Math.min(i, timeline.moveCount))],
+    layerEndMove: (l) => result.layers[l]?.endMove ?? 0,
+    layerOfMove: (m) => layerForMove(m) ?? 0,
+  };
+}
+
+let motionSettings: MotionSettings = initMotionSettings(settingsPanel, motionResetButton, (settings) => {
+  motionSettings = settings;
+  if (!currentResult) return;
+  currentTimeline = computeTimeline(currentResult.moves, motionSettings);
+  playback.setTimeline(playbackTimeline(currentResult, currentTimeline), true);
+  applyBuildVolume(false);
+});
+
+// ---- View: presets, projection, visibility, layer range ---------------------------
+
+function setView(preset: ViewPreset): void {
+  viewerScene.setView(preset);
+}
+
+viewToolbar.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-view]');
+  if (button) setView(button.dataset.view as ViewPreset);
+});
+viewFitButton.addEventListener('click', () => viewerScene.fitToModel());
+
+function setOrthographic(ortho: boolean): void {
+  viewerScene.setProjection(ortho ? 'orthographic' : 'perspective');
+  viewProjectionButton.setAttribute('aria-pressed', String(ortho));
+  viewOptions.orthographic = ortho;
+  saveViewOptions(viewOptions);
+}
+viewProjectionButton.addEventListener('click', () => setOrthographic(viewerScene.getProjection() !== 'orthographic'));
+setOrthographic(viewOptions.orthographic);
+
+toggleExtrusion.checked = viewOptions.showExtrusion;
+toggleAxes.checked = viewOptions.showAxes;
+togglePlate.checked = viewOptions.showPlate;
+viewerScene.setAxesVisible(toggleAxes.checked);
+viewerScene.setPlateVisible(togglePlate.checked);
+
+toggleExtrusion.addEventListener('change', () => {
+  currentToolpath?.setShowExtrusion(toggleExtrusion.checked);
+  viewOptions.showExtrusion = toggleExtrusion.checked;
+  saveViewOptions(viewOptions);
+});
+toggleAxes.addEventListener('change', () => {
+  viewerScene.setAxesVisible(toggleAxes.checked);
+  viewOptions.showAxes = toggleAxes.checked;
+  saveViewOptions(viewOptions);
+});
+togglePlate.addEventListener('change', () => {
+  viewerScene.setPlateVisible(togglePlate.checked);
+  viewOptions.showPlate = togglePlate.checked;
+  saveViewOptions(viewOptions);
+});
+
+/**
+ * Layer range: everything below the first shown layer is clipped away with a
+ * horizontal plane halfway between that layer and the one under it. The top
+ * of the range is wherever the scrubber / playback has reached. "Single
+ * layer" pins the bottom of the range to the current layer.
+ */
+function updateLayerClip(): void {
+  const layers = currentResult?.layers ?? [];
+  let from = Number(layerFromSlider.value);
+  if (toggleSingleLayer.checked) from = layerForMove(Math.max(currentMoveIndex, 0)) ?? 0;
+  layerFromLabel.textContent = String(Math.min(Number(layerFromSlider.value), Math.max(layers.length - 1, 0)) + 1);
+  if (!currentToolpath) return;
+  if (from <= 0 || from >= layers.length) {
+    currentToolpath.setClipBelow(null);
+    return;
+  }
+  currentToolpath.setClipBelow((layers[from - 1].z + layers[from].z) / 2);
+}
+
+layerFromSlider.addEventListener('input', () => updateLayerClip());
+toggleSingleLayer.addEventListener('change', () => {
+  layerFromSlider.disabled = toggleSingleLayer.checked;
+  updateLayerClip();
+});
+
+// Keyboard: Space plays/pauses; 1–4 view presets, 0/F fit, 5 ortho toggle.
+document.addEventListener('keydown', (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey || viewer.hidden) return;
+  const target = event.target as HTMLElement;
+  if (target.closest('input:not([type=range]), select, textarea, [contenteditable], #inspector')) return;
+  const presets: Record<string, ViewPreset> = { '1': 'top', '2': 'front', '3': 'right', '4': 'iso' };
+  if (event.key === ' ') {
+    if (target.closest('button')) return; // Space already clicks a focused button
+    event.preventDefault();
+    playback.togglePlay();
+  } else if (presets[event.key]) {
+    setView(presets[event.key]);
+  } else if (event.key === '0' || event.key === 'f' || event.key === 'F') {
+    viewerScene.fitToModel();
+  } else if (event.key === '5') {
+    setOrthographic(viewerScene.getProjection() !== 'orthographic');
+  }
+});
 
 /** Keeps measurement snapping to the part of the toolpath the scrubber reveals. */
 function syncMeasureVisibility(): void {
@@ -265,7 +416,6 @@ new ResizeObserver(() => viewerScene.resize()).observe(canvas);
 
 // ---- G-code inspector and playback visuals ----------------------------------------
 
-const viewOptions = loadViewOptions();
 optInspectorFollow.checked = viewOptions.inspectorFollowsPlayback;
 optHighlightLine.checked = viewOptions.highlightCurrentLine;
 optCameraFollow.checked = viewOptions.cameraFollowsTool;
@@ -395,8 +545,9 @@ function currentLineForVisuals(): number {
   return currentResult?.moves[currentMoveIndex]?.line ?? -1;
 }
 
-/** Called for every scrubber/playback step with the last revealed move. */
+/** Called for every scrubber/playback step (every frame while playing) with the move the tool is on. */
 function onPlaybackMove(moveIndex: number): void {
+  const moveChanged = moveIndex !== currentMoveIndex;
   currentMoveIndex = moveIndex;
   if (selectingFromInspector || !currentResult) return;
   const move = currentResult.moves[moveIndex];
@@ -404,8 +555,20 @@ function onPlaybackMove(moveIndex: number): void {
     updateCurrentLineVisuals(-1);
     return;
   }
-  if (optInspectorFollow.checked && !inspectorPanel.hidden) inspector.setCurrentLine(move.line, true);
+  if (!moveChanged) {
+    // Same move, tool further along it: only the follow camera needs to know.
+    updateFollowPoint();
+    return;
+  }
+  if (optInspectorFollow.checked && !inspectorPanel.hidden && inspector.getCurrentLine() !== move.line) {
+    inspector.setCurrentLine(move.line, true);
+  }
   updateCurrentLineVisuals(move.line);
+}
+
+function updateFollowPoint(): void {
+  const tcp = optCameraFollow.checked ? currentToolpath?.getToolPosition() : null;
+  viewerScene.setFollowPoint(tcp ?? null);
 }
 
 /** Repaints the 3D current-line highlight and moves the follow camera. */
@@ -420,8 +583,7 @@ function updateCurrentLineVisuals(line: number): void {
   currentMoveHighlight.show(optHighlightLine.checked ? moves.slice(start, end) : []);
   currentMoveHighlight.setRadius(Number(extrusionWidthSlider.value) * 0.6);
 
-  const tcp = moves[currentMoveIndex];
-  viewerScene.setFollowPoint(optCameraFollow.checked && tcp ? { x: tcp.x1, y: tcp.y1, z: tcp.z1 } : null);
+  updateFollowPoint();
 }
 
 // The whole page accepts a dropped file, so a near-miss beside the box still
@@ -441,15 +603,17 @@ function selectedMachine(): MachineProfile | undefined {
 }
 
 /** Applies the currently selected machine (or "fit to model") to the scene and refreshes the sidebar warning. */
-function applyBuildVolume(): void {
+function applyBuildVolume(reframe = true): void {
   if (!currentResult) return;
   const machine = selectedMachine();
   renderSidebar(sidebarContent, currentFileName, currentResult, {
     warning: outOfBoundsWarning(printBounds(currentResult), machine),
     scaleName: currentScaleName,
     derivedBeadWidthMm: currentDerivedBeadWidthMm,
+    estimatedSeconds: currentTimeline?.totalSeconds,
+    movesUsingDefaultFeed: currentTimeline?.movesUsingDefaultFeed,
   });
-  viewerScene.setBuildVolume({ bounds: printBounds(currentResult), machine });
+  if (reframe) viewerScene.setBuildVolume({ bounds: printBounds(currentResult), machine });
 }
 
 /** Reconfigures a range slider to a profile's min/max/step and sets its value + label. */
@@ -593,6 +757,7 @@ async function loadFile(file: File): Promise<void> {
   currentToolpath = buildToolpath(result.moves, result.layers, profile);
   viewerScene.scene.add(currentToolpath.object);
   currentToolpath.setShowTravel(toggleTravel.checked);
+  currentToolpath.setShowExtrusion(toggleExtrusion.checked);
   currentToolpath.setColorMode(colorModeSelect.value as ColorMode);
   currentToolpath.setRenderMode(renderModeSelect.value as RenderMode);
 
@@ -618,8 +783,14 @@ async function loadFile(file: File): Promise<void> {
   measureTool.setVertices(extractVertices(packed));
   measureTool.setSceneSize(sceneSize());
 
+  currentTimeline = computeTimeline(result.moves, motionSettings);
+
+  layerFromSlider.max = String(Math.max(0, result.layers.length - 1));
+  layerFromSlider.value = '0';
+
   applyBuildVolume();
-  playback.setCounts(result.layers.length, result.moves.length);
+  playback.setTimeline(playbackTimeline(result, currentTimeline));
+  updateLayerClip();
   syncMeasureVisibility();
   refreshBoundingBox();
   runAnalysis();

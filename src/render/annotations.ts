@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Bounds } from '../parser';
 import type { Issue, IssueGroup } from '../analysis';
 import { ISSUE_COLORS, type SceneTheme } from './colors';
-import { disposeObjectTree, makeLabelSprite, setLabelHeight } from './labels';
+import { disposeObjectTree, makeLabel, setLabelHeight } from './labels';
 
 /**
  * Scene overlays that annotate the loaded file rather than draw it: the
@@ -60,18 +60,18 @@ export function createBoundingBoxHelper(bounds: Bounds, palette: SceneTheme): An
   );
   group.add(footprint);
 
-  const labelHeight = largest * 0.06;
+  const labelHeight = largest * 0.035;
   const offset = largest * 0.04;
 
-  const xLabel = makeLabelSprite(`X ${size.x.toFixed(1)} mm`, palette.boundingBoxLabel);
+  const xLabel = makeLabel(`X ${size.x.toFixed(1)} mm`, palette.boundingBoxLabel);
   xLabel.position.copy(toScene((bounds.min.x + bounds.max.x) / 2, bounds.min.y, bounds.min.z));
   xLabel.position.z += offset;
 
-  const yLabel = makeLabelSprite(`Y ${size.y.toFixed(1)} mm`, palette.boundingBoxLabel);
+  const yLabel = makeLabel(`Y ${size.y.toFixed(1)} mm`, palette.boundingBoxLabel);
   yLabel.position.copy(toScene(bounds.max.x, (bounds.min.y + bounds.max.y) / 2, bounds.min.z));
   yLabel.position.x += offset;
 
-  const zLabel = makeLabelSprite(`Z ${size.z.toFixed(1)} mm`, palette.boundingBoxLabel);
+  const zLabel = makeLabel(`Z ${size.z.toFixed(1)} mm`, palette.boundingBoxLabel);
   zLabel.position.copy(toScene(bounds.max.x, bounds.min.y, (bounds.min.z + bounds.max.z) / 2));
   zLabel.position.x += offset;
   zLabel.position.z += offset;

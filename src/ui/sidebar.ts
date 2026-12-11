@@ -11,6 +11,13 @@ export interface SidebarOptions {
    * Shown as its own row, labelled so it can't be read as a declared value.
    */
   derivedBeadWidthMm?: number;
+  /**
+   * The viewer's own print-time estimate from the motion settings — shown
+   * apart from any time the file declares, and labelled as an estimate.
+   */
+  estimatedSeconds?: number;
+  /** Moves that had no F in effect and ran at the default feed rate. */
+  movesUsingDefaultFeed?: number;
 }
 
 /**
@@ -44,6 +51,10 @@ export function renderSidebar(
   if (metadata.material) rows.push(row('Material', metadata.material));
   if (metadata.printTimeSeconds !== undefined) {
     rows.push(row('Print time', formatDuration(metadata.printTimeSeconds)));
+  }
+  if (options.estimatedSeconds !== undefined) {
+    const note = options.movesUsingDefaultFeed ? ` (${options.movesUsingDefaultFeed} moves at default feed)` : '';
+    rows.push(row('Est. time (viewer)', `${formatDuration(options.estimatedSeconds)}${note}`));
   }
   if (metadata.filamentUsedMm !== undefined) {
     rows.push(row('Filament', `${(metadata.filamentUsedMm / 1000).toFixed(2)} m`));
