@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../parser';
 import { MEASURE_AXIS_COLORS, SCENE_THEMES, type SceneTheme, type Theme } from './colors';
-import { disposeObjectTree, makeLabelSprite, setLabelHeight } from './labels';
+import { disposeObjectTree, makeLabel, setLabelHeight } from './labels';
 
 /**
  * Point-to-point measurement over the toolpath.
@@ -83,7 +83,8 @@ function measure(a: Vec3, b: Vec3): MeasureResult {
 }
 
 export function createMeasureTool(
-  camera: THREE.PerspectiveCamera,
+  /** The active camera at pick time — perspective or orthographic. */
+  getCamera: () => THREE.Camera,
   onChange: (state: MeasureState) => void,
   initialTheme: Theme = 'dark',
 ): MeasureTool {
@@ -123,7 +124,7 @@ export function createMeasureTool(
   axisLines.visible = false;
   group.add(axisLines);
 
-  let label: THREE.Sprite | null = null;
+  let label: THREE.Mesh | null = null;
   let vertices: Float32Array = new Float32Array(0);
   let visibleVertexCount = 0;
   let sceneSize = 100;
@@ -146,8 +147,7 @@ export function createMeasureTool(
   function clearLabel(): void {
     if (!label) return;
     group.remove(label);
-    label.material.map?.dispose();
-    label.material.dispose();
+    disposeObjectTree(label);
     label = null;
   }
 
@@ -202,8 +202,8 @@ export function createMeasureTool(
     axisPosition.needsUpdate = true;
     axisColor.needsUpdate = true;
 
-    label = makeLabelSprite(`${result.distance.toFixed(2)} mm`, palette.measureLabel);
-    setLabelHeight(label, Math.max(sceneSize * 0.045, 1));
+    label = makeLabel(`${result.distance.toFixed(2)} mm`, palette.measureLabel);
+    setLabelHeight(label, Math.max(sceneSize * 0.03, 0.5));
     label.position.set((a.x + b.x) / 2, (a.z + b.z) / 2, -(a.y + b.y) / 2);
     group.add(label);
 
@@ -213,6 +213,7 @@ export function createMeasureTool(
   function pick(pixelX: number, pixelY: number, width: number, height: number): boolean {
     if (!enabled || visibleVertexCount === 0 || width === 0 || height === 0) return false;
 
+    const camera = getCamera();
     camera.updateMatrixWorld();
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     const e = viewProjection.elements;
@@ -235,6 +236,8 @@ export function createMeasureTool(
       if (w <= 0) continue; // behind the camera
       const ndcX = (e[0] * x + e[4] * y + e[8] * z + e[12]) / w;
       const ndcY = (e[1] * x + e[5] * y + e[9] * z + e[13]) / w;
+      // NDC depth, not w: w is constant under an orthographic camera.
+      const depth = (e[2] * x + e[6] * y + e[10] * z + e[14]) / w;
       if (ndcX < -1.2 || ndcX > 1.2 || ndcY < -1.2 || ndcY > 1.2) continue;
 
       const screenX = (ndcX + 1) * 0.5 * width;
@@ -245,9 +248,9 @@ export function createMeasureTool(
 
       // Nearest to the cursor wins; ties (overlapping vertices in a stack of
       // layers) go to whichever is closest to the camera.
-      if (screenDistance < bestScreenDistance || (screenDistance === bestScreenDistance && w < bestDepth)) {
+      if (screenDistance < bestScreenDistance || (screenDistance === bestScreenDistance && depth < bestDepth)) {
         bestScreenDistance = screenDistance;
-        bestDepth = w;
+        bestDepth = depth;
         bestIndex = i;
       }
     }

@@ -1,50 +1,68 @@
 import * as THREE from 'three';
-
-const LABEL_FONT_PX = 48;
-const LABEL_PADDING_PX = 12;
+import { FontLoader, type Font } from 'three/examples/jsm/loaders/FontLoader.js';
+import fontData from 'three/examples/fonts/helvetiker_regular.typeface.json';
 
 /**
- * Canvas-textured sprite used for in-scene text (scale-bar ticks, bounding
- * box dimensions). The canvas is sized to the measured text so labels never
- * clip, and the resulting aspect ratio is stashed in `userData.aspect` for
- * `setLabelHeight` to keep them undistorted.
+ * In-scene text (scale-bar ticks, bounding-box dimensions, measurement
+ * distance) drawn as flat vector glyphs rather than a canvas texture.
+ *
+ * The old canvas sprites were rasterised once at a fixed pixel size, so they
+ * went soft and blocky as soon as you zoomed in on them. Vector glyphs are
+ * triangles: they stay sharp at any zoom, and because their height is set in
+ * world millimetres they grow and shrink with the model like any other part
+ * of the scene. Each label turns to face the camera every frame (a
+ * billboard), in both perspective and orthographic views.
  */
-export function makeLabelSprite(text: string, color: string): THREE.Sprite {
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  const font = `${LABEL_FONT_PX}px system-ui, sans-serif`;
 
-  let width = text.length * LABEL_FONT_PX * 0.6;
-  if (ctx) {
-    ctx.font = font;
-    width = ctx.measureText(text).width;
-  }
-  canvas.width = Math.max(2, Math.ceil(width + LABEL_PADDING_PX * 2));
-  canvas.height = Math.ceil(LABEL_FONT_PX * 1.4);
-
-  if (ctx) {
-    // Resizing the canvas resets the 2d context, so restate the font here.
-    ctx.font = font;
-    ctx.fillStyle = color;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  const sprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true }),
-  );
-  sprite.userData.aspect = canvas.width / canvas.height;
-  sprite.renderOrder = 10;
-  return sprite;
+let font: Font | null = null;
+function getFont(): Font {
+  font ??= new FontLoader().parse(fontData as unknown as Parameters<FontLoader['parse']>[0]);
+  return font;
 }
 
-/** Scales a label sprite to a given world-space height, preserving its aspect ratio. */
-export function setLabelHeight(sprite: THREE.Sprite, height: number): void {
-  const aspect = typeof sprite.userData.aspect === 'number' ? sprite.userData.aspect : 2;
-  sprite.scale.set(height * aspect, height, 1);
+/** Glyph em size relative to the label's nominal height (which includes line spacing, as the sprites did). */
+const GLYPH_SCALE = 0.7;
+
+const parentQuaternion = new THREE.Quaternion();
+
+/**
+ * A camera-facing text label. Its geometry is centred on the origin with
+ * glyphs one unit tall; size it with `setLabelHeight`.
+ */
+export function makeLabel(text: string, color: string): THREE.Mesh {
+  const shapes = getFont().generateShapes(text, 1);
+  const geometry = new THREE.ShapeGeometry(shapes, 4);
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  if (box) {
+    geometry.translate(-(box.min.x + box.max.x) / 2, -(box.min.y + box.max.y) / 2, 0);
+  }
+  const material = new THREE.MeshBasicMaterial({
+    color,
+    depthTest: false,
+    depthWrite: false,
+    transparent: true,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.renderOrder = 10;
+  mesh.frustumCulled = false;
+  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+    // Face the camera: world rotation = camera rotation, undoing any parent rotation.
+    if (mesh.parent) {
+      mesh.parent.getWorldQuaternion(parentQuaternion).invert();
+      mesh.quaternion.copy(parentQuaternion).multiply(camera.quaternion);
+    } else {
+      mesh.quaternion.copy(camera.quaternion);
+    }
+    mesh.updateMatrixWorld();
+  };
+  return mesh;
+}
+
+/** Sets a label's height in world units (mm). */
+export function setLabelHeight(label: THREE.Object3D, height: number): void {
+  label.scale.setScalar(height * GLYPH_SCALE);
 }
 
 /**

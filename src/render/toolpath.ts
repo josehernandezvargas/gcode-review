@@ -29,6 +29,20 @@ export interface Toolpath {
   setExtrusionWidth(width: number): void;
   /** Vertical bead height (layer height) — the tube's cross-section is wider than it is tall. */
   setLayerHeight(height: number): void;
+  /**
+   * Smooth-playback reveal: moves before `moveIndex` are drawn in full, move
+   * `moveIndex` only up to `fraction` (0–1) of its length, and the tool marker
+   * sits at that point. `fraction` 1 is the same as setVisibleThroughMove(moveIndex).
+   */
+  setProgress(moveIndex: number, fraction: number): void;
+  /** Where the tool marker is, in G-code coordinates (end of the revealed path). */
+  getToolPosition(): { x: number; y: number; z: number } | null;
+  setShowExtrusion(show: boolean): void;
+  /**
+   * Hides everything below a G-code Z height (layer-range view). `null` shows
+   * the whole toolpath again.
+   */
+  setClipBelow(z: number | null): void;
   /** Shows/hides the highlighted sphere marking the last revealed point (Points scrub mode). */
   setPointMarkerVisible(visible: boolean): void;
   /** Number of leading moves currently revealed by the scrubber. */
@@ -157,6 +171,8 @@ function computeMovePrefixCounts(moves: Move[]): { extrusion: Uint32Array; trave
   return { extrusion, travel };
 }
 
+const PLACEHOLDER_MOVE: Move = { x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, extruding: true, feedrate: 0, line: 0 };
+
 function buildPointMarker(): THREE.Mesh {
   const geometry = new THREE.SphereGeometry(1, 16, 12);
   const material = new THREE.MeshBasicMaterial({ color: POINT_MARKER_COLOR });
@@ -226,8 +242,32 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
 
   const pointMarker = buildPointMarker();
 
+  // The move playback is part-way through, drawn separately so the full-move
+  // buffers above only ever change their draw counts.
+  const partialLineGeometry = new THREE.BufferGeometry();
+  partialLineGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+  partialLineGeometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(6), 3));
+  const partialExtrusionMaterial = new THREE.LineBasicMaterial({ vertexColors: true });
+  const partialTravelMaterial = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.35 });
+  const partialLine = new THREE.LineSegments(partialLineGeometry, partialExtrusionMaterial);
+  partialLine.frustumCulled = false;
+  partialLine.visible = false;
+  const partialTube = createTubeMesh([PLACEHOLDER_MOVE], extrusionWidth / 2, layerHeight / 2);
+  partialTube.mesh.frustumCulled = false;
+  partialTube.mesh.visible = false;
+  partialTube.mesh.setColorAt(0, new THREE.Color(EXTRUSION_COLOR));
+
   const group = new THREE.Group();
-  group.add(extrusionLines, extrusionTubes.mesh, travelLines, pointMarker);
+  group.add(extrusionLines, extrusionTubes.mesh, travelLines, partialLine, partialTube.mesh, pointMarker);
+
+  let renderMode: RenderMode = 'lines';
+  let showExtrusion = true;
+  let showTravel = true;
+  /** Partly drawn move: index into `moves` and how far along it is; -1 = none. */
+  let partialIndex = -1;
+  let partialFraction = 0;
+  const toolPosition = new THREE.Vector3();
+  let hasToolPosition = false;
 
   const layerCounts = computeLayerCounts(layers, moves);
   const movePrefix = computeMovePrefixCounts(moves);
@@ -244,44 +284,151 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     const counts = layerCounts[clamped] ?? { extrusion: 0, travel: 0 };
     visibleMoveCount = layers[clamped]?.endMove ?? 0;
     applyCounts(counts.extrusion, counts.travel);
+    clearPartial();
+    const last = moves[visibleMoveCount - 1];
+    if (last) setToolPosition(last.x1, last.y1, last.z1);
   }
 
   function setVisibleThroughMove(moveIndex: number): void {
     const clamped = Math.max(-1, Math.min(moveIndex, moves.length - 1));
     visibleMoveCount = clamped + 1;
     applyCounts(movePrefix.extrusion[clamped + 1], movePrefix.travel[clamped + 1]);
+    clearPartial();
 
     if (clamped >= 0) {
       const m = moves[clamped];
-      const scenePos = new THREE.Vector3();
-      toSceneVec(m.x1, m.y1, m.z1, scenePos);
-      pointMarker.position.copy(scenePos);
+      setToolPosition(m.x1, m.y1, m.z1);
     }
   }
 
+  function setToolPosition(x: number, y: number, z: number): void {
+    toSceneVec(x, y, z, toolPosition);
+    pointMarker.position.copy(toolPosition);
+    hasToolPosition = true;
+  }
+
+  function clearPartial(): void {
+    partialIndex = -1;
+    partialLine.visible = false;
+    partialTube.mesh.visible = false;
+  }
+
+  /** Shows the partial move in whichever object matches its type and the render mode. */
+  function syncPartialVisibility(): void {
+    if (partialIndex < 0) {
+      partialLine.visible = false;
+      partialTube.mesh.visible = false;
+      return;
+    }
+    const extruding = moves[partialIndex].extruding;
+    const shown = extruding ? showExtrusion : showTravel;
+    partialTube.mesh.visible = shown && extruding && renderMode === 'tubes';
+    partialLine.visible = shown && !(extruding && renderMode === 'tubes');
+  }
+
+  const partialColor = new THREE.Color();
+
+  function setProgress(moveIndex: number, fraction: number): void {
+    if (moveIndex < 0 || moveIndex >= moves.length) {
+      setVisibleThroughMove(moveIndex);
+      return;
+    }
+    if (fraction >= 1) {
+      setVisibleThroughMove(moveIndex);
+      return;
+    }
+    setVisibleThroughMove(moveIndex - 1);
+    const m = moves[moveIndex];
+    const f = Math.max(0, fraction);
+    const x = m.x0 + (m.x1 - m.x0) * f;
+    const y = m.y0 + (m.y1 - m.y0) * f;
+    const z = m.z0 + (m.z1 - m.z0) * f;
+    setToolPosition(x, y, z);
+    partialIndex = moveIndex;
+    partialFraction = f;
+
+    // Colour of this move as currently painted (colour mode may be anything).
+    const colors = (m.extruding ? extrusionGeometry : travelGeometry).getAttribute('color') as THREE.BufferAttribute;
+    const subsetIndex = m.extruding ? movePrefix.extrusion[moveIndex] : movePrefix.travel[moveIndex];
+    partialColor.setRGB(colors.getX(subsetIndex * 2), colors.getY(subsetIndex * 2), colors.getZ(subsetIndex * 2));
+
+    const positions = partialLineGeometry.getAttribute('position') as THREE.BufferAttribute;
+    positions.setXYZ(0, m.x0, m.z0, -m.y0);
+    positions.setXYZ(1, x, z, -y);
+    positions.needsUpdate = true;
+    const lineColors = partialLineGeometry.getAttribute('color') as THREE.BufferAttribute;
+    lineColors.setXYZ(0, partialColor.r, partialColor.g, partialColor.b);
+    lineColors.setXYZ(1, partialColor.r, partialColor.g, partialColor.b);
+    lineColors.needsUpdate = true;
+    partialLine.material = m.extruding ? partialExtrusionMaterial : partialTravelMaterial;
+
+    if (m.extruding) {
+      partialTube.setMove(0, { ...m, x1: x, y1: y, z1: z });
+      partialTube.mesh.setColorAt(0, partialColor);
+      if (partialTube.mesh.instanceColor) partialTube.mesh.instanceColor.needsUpdate = true;
+    }
+    syncPartialVisibility();
+  }
+
   function setShowTravel(show: boolean): void {
+    showTravel = show;
     travelLines.visible = show;
+    syncPartialVisibility();
+  }
+
+  function setShowExtrusion(show: boolean): void {
+    showExtrusion = show;
+    extrusionLines.visible = show && renderMode === 'lines';
+    extrusionTubes.mesh.visible = show && renderMode === 'tubes';
+    syncPartialVisibility();
+  }
+
+  const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const clippedMaterials: THREE.Material[] = [
+    extrusionLinesMaterial,
+    travelMaterial,
+    extrusionTubes.mesh.material as THREE.Material,
+    partialExtrusionMaterial,
+    partialTravelMaterial,
+    partialTube.mesh.material as THREE.Material,
+  ];
+
+  let clipped = false;
+
+  function setClipBelow(z: number | null): void {
+    // Scene Y is G-code Z; the plane keeps everything with y >= z. Moving the
+    // plane is free; only switching clipping on/off recompiles the materials.
+    if (z !== null) clipPlane.constant = -z;
+    if ((z !== null) === clipped) return;
+    clipped = z !== null;
+    for (const material of clippedMaterials) {
+      material.clippingPlanes = clipped ? [clipPlane] : null;
+      material.needsUpdate = true;
+    }
   }
 
   function setColorMode(mode: ColorMode): void {
     applyLineColors(extrusionGeometry, extrudeMoves, mode, EXTRUSION_COLOR, extrudeCtx);
     applyLineColors(travelGeometry, travelMoves, mode, TRAVEL_COLOR, travelCtx);
     applyTubeColors(extrusionTubes.mesh, extrudeMoves, mode, EXTRUSION_COLOR, extrudeCtx);
+    if (partialIndex >= 0) setProgress(partialIndex, partialFraction);
   }
 
   function setRenderMode(mode: RenderMode): void {
-    extrusionLines.visible = mode === 'lines';
-    extrusionTubes.mesh.visible = mode === 'tubes';
+    renderMode = mode;
+    setShowExtrusion(showExtrusion);
   }
 
   function setExtrusionWidth(width: number): void {
     extrusionWidth = Math.max(profile.beadWidth.min, Math.min(width, profile.beadWidth.max));
     extrusionTubes.setBeadSize(extrusionWidth / 2, layerHeight / 2);
+    partialTube.setBeadSize(extrusionWidth / 2, layerHeight / 2);
   }
 
   function setLayerHeight(height: number): void {
     layerHeight = Math.max(profile.layerHeight.min, Math.min(height, profile.layerHeight.max));
     extrusionTubes.setBeadSize(extrusionWidth / 2, layerHeight / 2);
+    partialTube.setBeadSize(extrusionWidth / 2, layerHeight / 2);
     pointMarker.scale.setScalar(layerHeight);
   }
 
@@ -297,6 +444,10 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     extrusionTubes.dispose();
     pointMarker.geometry.dispose();
     (pointMarker.material as THREE.Material).dispose();
+    partialLineGeometry.dispose();
+    partialExtrusionMaterial.dispose();
+    partialTravelMaterial.dispose();
+    partialTube.dispose();
   }
 
   setVisibleThroughLayer(layers.length - 1);
@@ -308,6 +459,11 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     layerCount: layers.length,
     setVisibleThroughLayer,
     setVisibleThroughMove,
+    setProgress,
+    getToolPosition: () =>
+      hasToolPosition ? { x: toolPosition.x, y: -toolPosition.z, z: toolPosition.y } : null,
+    setShowExtrusion,
+    setClipBelow,
     setShowTravel,
     setColorMode,
     setRenderMode,
