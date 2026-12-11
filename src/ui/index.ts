@@ -20,3 +20,5 @@ export type { LineEditor, LineEditorElements, LineEditorHost } from './editor';
 export { EditBuffer, nextVersionName, toggleCommentOut } from './edit-buffer';
 export type { EditSummary } from './edit-buffer';
 export { initMotionSettings, loadMotionSettings } from './motion-settings';
+export { initAppearanceSettings, sanitizeAppearance, defaultAppearance, CUSTOM_MATERIAL_ID } from './appearance';
+export type { AppearanceSettings, AppearanceElements, AppearanceOptionLists, LabelSizingMode } from './appearance';

@@ -57,6 +57,11 @@
   --line-edited: #e2a33b; /* gutter mark: line changed in the viewer */
   --line-new: #6cc04a; /* gutter mark: line added in the viewer */
   --edit-pending: rgba(226, 163, 59, 0.16); /* edit field holds text not applied yet */
+
+  /* Inspector / details overlays: insets inside a see-through panel tint the
+     model behind them instead of painting an opaque block. */
+  --overlay-inset: rgba(0, 0, 0, 0.22);
+  --overlay-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
 }
 
 :root[data-theme='light'] {
@@ -100,6 +105,9 @@
   --line-edited: #b26b00;
   --line-new: #2f8a1d;
   --edit-pending: rgba(178, 107, 0, 0.1);
+
+  --overlay-inset: rgba(16, 24, 40, 0.05);
+  --overlay-shadow: 0 6px 24px rgba(16, 24, 40, 0.16);
 }
 
 /* ---- Base ------------------------------------------------------------------ */
@@ -370,17 +378,54 @@ select:focus-visible,
 #viewer {
   height: 100%;
   display: grid;
-  /* The inspector column collapses to nothing while the panel is hidden. */
-  grid-template-columns: auto minmax(0, 1fr) 260px;
+  /* The canvas fills the whole stage; the inspector and details panels float
+     over it as see-through overlays, so hiding both shows the model full size. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto auto;
   grid-template-areas:
-    'inspector canvas sidebar'
-    'controls controls controls'
-    'settings settings settings';
+    'stage'
+    'controls'
+    'settings';
+  --panel-opacity: 0.8; /* set from Settings → Appearance → Panel opacity */
+  --panel-bg: color-mix(in srgb, var(--surface) calc(var(--panel-opacity) * 100%), transparent);
+}
+
+/* Shared look of the two overlay panels. */
+#inspector,
+#sidebar {
+  position: relative;
+  z-index: 2;
+  margin: 0.6rem;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--overlay-shadow);
+  /* Insets (code list, detail boxes, issue rows) tint rather than cover. */
+  --surface-sunken: var(--overlay-inset);
+}
+
+#inspector[hidden],
+#sidebar[hidden] {
+  display: none;
+}
+
+.overlay-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: -0.35rem -0.25rem 0.5rem 0;
+}
+
+.overlay-header h2 {
+  margin: 0;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
 }
 
 #scene-canvas {
-  grid-area: canvas;
+  grid-area: stage;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -388,12 +433,13 @@ select:focus-visible,
   display: block;
 }
 
-/* View presets float over the top-left corner of the canvas. */
+/* View presets and the measure tool float over the top centre of the canvas, clear of both panels. */
 #view-toolbar {
-  grid-area: canvas;
+  grid-area: stage;
   align-self: start;
-  justify-self: start;
-  z-index: 1;
+  justify-self: center;
+  z-index: 3;
+  align-items: center;
   display: flex;
   gap: 0.25rem;
   margin: 0.6rem;
@@ -415,15 +461,116 @@ select:focus-visible,
   color: var(--accent-contrast);
 }
 
+.toolbar-divider {
+  align-self: stretch;
+  width: 1px;
+  margin: 0.15rem 0.15rem;
+  background: var(--border);
+}
+
+/* Measure: an icon + label button that fills with the accent colour while active. */
+#view-toolbar .tool-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.tool-toggle svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.measure-hint {
+  grid-area: stage;
+  align-self: start;
+  justify-self: center;
+  z-index: 3;
+  margin-top: 3.4rem;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.78rem;
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.measure-hint[hidden] {
+  display: none;
+}
+
+.measure-hint kbd {
+  font: inherit;
+  font-weight: 600;
+}
+
+/* On/off switch (Details → Measure). The knob slides right and the track fills when on. */
+.switch {
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.panel button.switch {
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.switch-track {
+  position: relative;
+  display: block;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--surface-hover);
+  border: 1px solid var(--border-strong);
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 0.15s, background-color 0.15s;
+}
+
+.switch[aria-checked='true'] .switch-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch[aria-checked='true'] .switch-thumb {
+  transform: translateX(14px);
+  background: var(--accent-contrast);
+}
+
+.switch:focus-visible .switch-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 #scene-canvas.measuring {
   cursor: crosshair;
 }
 
 #sidebar {
-  grid-area: sidebar;
+  grid-area: stage;
+  justify-self: end;
+  align-self: start;
+  width: 260px;
+  max-height: calc(100% - 1.2rem);
   padding: 1rem;
-  background: var(--surface);
-  border-left: 1px solid var(--border);
   overflow-y: auto;
 }
 
@@ -652,6 +799,30 @@ select:focus-visible,
   color: var(--text-muted);
 }
 
+.settings-group label {
+  white-space: nowrap;
+}
+
+.settings-group input[type='color'] {
+  width: 2.1rem;
+  height: 1.5rem;
+  padding: 0 0.1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface-raised);
+  cursor: pointer;
+}
+
+.settings-group [hidden] {
+  display: none;
+}
+
+.range-value {
+  min-width: 3.2em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
 .settings-group input[type='number'] {
   width: 5.5em;
   font: inherit;
@@ -671,7 +842,8 @@ select:focus-visible,
 /* ---- G-code inspector ---------------------------------------------------------- */
 
 #inspector {
-  grid-area: inspector;
+  grid-area: stage;
+  justify-self: start;
   width: 400px;
   min-width: 280px;
   max-width: 70vw;
@@ -680,8 +852,6 @@ select:focus-visible,
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: var(--surface);
-  border-right: 1px solid var(--border);
   font-size: 0.8rem;
 }
 
@@ -779,7 +949,7 @@ select:focus-visible,
 #inspector-list {
   position: relative;
   flex: 1 1 0;
-  min-height: 140px;
+  min-height: 110px;
   overflow: auto;
   background: var(--surface-sunken);
   font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
@@ -856,8 +1026,9 @@ select:focus-visible,
 }
 
 #inspector-detail {
-  flex: 0 0 auto;
-  max-height: 45%;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 38%;
   overflow-y: auto;
   padding: 0.75rem;
   border-top: 1px solid var(--border);

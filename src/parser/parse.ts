@@ -30,6 +30,12 @@ export function parseGCode(text: string): ParseResult {
       if (featureType) currentFeature = featureType;
     }
 
+    // `T1` on its own line (or `M6 T1`) changes tool. A T word on M104/M109
+    // etc. only names which hotend the temperature is for, so it is ignored.
+    if (tok.params.T !== undefined && (tok.command === null || tok.command === 'M6')) {
+      state.tool = Math.trunc(tok.params.T);
+    }
+
     if (!tok.command) continue;
     applyCommand(tok.command, tok.params, state, moves, currentFeature, lineIndex);
   }
@@ -192,6 +198,7 @@ function applyLinearMove(
       extruding,
       feedrate,
       feature,
+      ...(state.tool !== undefined ? { tool: state.tool } : {}),
       line,
     });
   }
@@ -238,6 +245,7 @@ function applyArcMove(
       extruding,
       feedrate,
       feature,
+      ...(state.tool !== undefined ? { tool: state.tool } : {}),
       line,
     });
     prev = point;
