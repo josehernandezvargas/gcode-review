@@ -6,7 +6,11 @@ A standalone, browser-based viewer for reviewing G-code files.
   [`docs/theming.md`](docs/theming.md).
 - **Script-generated files:** see [`docs/exporter-header.md`](docs/exporter-header.md)
   for the optional header the viewer reads, and what it deduces without one.
-- **G-code inspector:** an optional side panel (Inspector button, or press `I`)
+- **Appearance and overlays:** colour modes (material, feature, speed, layer,
+  height, extruder), material presets, backgrounds, render modes, fixed
+  screen-size labels, and see-through inspector/details panels you can hide
+  (`I`, `D`) to see the model full size. See [`docs/appearance.md`](docs/appearance.md).
+- **G-code inspector:** an optional overlay panel (Inspector button, or press `I`)
   listing the file line by line with syntax colours, go-to-line, find, and an
   explanation of each line. See [`docs/inspector.md`](docs/inspector.md).
 - **Edit and save a new version:** change, insert, delete or comment out

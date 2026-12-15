@@ -18,7 +18,14 @@ import {
   createMeasureTool,
   createCurrentMoveHighlight,
   SCENE_THEMES,
+  MATERIAL_PRESETS,
+  DEFAULT_SOLID_BACKGROUND,
+  COLOR_MODES,
+  RENDER_MODES,
+  BACKGROUND_MODES,
+  setLabelSizing,
   type Annotation,
+  type BackgroundMode,
   type ColorMode,
   type RenderMode,
   type Toolpath,
@@ -41,6 +48,8 @@ import {
   loadViewOptions,
   saveViewOptions,
   initMotionSettings,
+  initAppearanceSettings,
+  type AppearanceSettings,
   type AnalysisStatus,
   type LineContext,
   type PlaybackPosition,
@@ -99,6 +108,11 @@ const exampleFileList = document.getElementById('example-file-list') as HTMLElem
 const toggleBoundingBox = document.getElementById('toggle-bounding-box') as HTMLInputElement;
 const toggleIssueMarkers = document.getElementById('toggle-issue-markers') as HTMLInputElement;
 const measureToggle = document.getElementById('measure-toggle') as HTMLButtonElement;
+const viewMeasureButton = document.getElementById('view-measure') as HTMLButtonElement;
+const measureHint = document.getElementById('measure-hint') as HTMLElement;
+const sidebarPanel = document.getElementById('sidebar') as HTMLElement;
+const sidebarClose = document.getElementById('sidebar-close') as HTMLButtonElement;
+const detailsToggle = document.getElementById('details-toggle') as HTMLButtonElement;
 const measureClear = document.getElementById('measure-clear') as HTMLButtonElement;
 const measureReadout = document.getElementById('measure-readout') as HTMLElement;
 const analysisRunButton = document.getElementById('analysis-run') as HTMLButtonElement;
@@ -185,6 +199,65 @@ initThemeToggle(document.querySelectorAll<HTMLButtonElement>('.theme-toggle'), (
 });
 
 const viewOptions = loadViewOptions();
+
+// ---- Appearance: colour/render modes, material, background, labels, marker sizes ----
+
+const appearanceLists = {
+  colorModes: COLOR_MODES,
+  renderModes: RENDER_MODES,
+  backgrounds: BACKGROUND_MODES,
+  materials: MATERIAL_PRESETS,
+  defaultBackgroundColor: DEFAULT_SOLID_BACKGROUND,
+};
+
+let appearance: AppearanceSettings = initAppearanceSettings(
+  {
+    colorMode: colorModeSelect,
+    renderMode: renderModeSelect,
+    materialPreset: document.getElementById('material-preset') as HTMLSelectElement,
+    materialColor: document.getElementById('material-color') as HTMLInputElement,
+    background: document.getElementById('background-mode') as HTMLSelectElement,
+    backgroundColor: document.getElementById('background-color') as HTMLInputElement,
+    labelSizing: document.getElementById('label-sizing') as HTMLSelectElement,
+    labelPx: document.getElementById('label-px') as HTMLInputElement,
+    labelPxLabel: document.getElementById('label-px-label') as HTMLElement,
+    segmentSize: document.getElementById('segment-size') as HTMLInputElement,
+    segmentSizeLabel: document.getElementById('segment-size-label') as HTMLElement,
+    markerSize: document.getElementById('marker-size') as HTMLInputElement,
+    markerSizeLabel: document.getElementById('marker-size-label') as HTMLElement,
+    panelOpacity: document.getElementById('panel-opacity') as HTMLInputElement,
+    panelOpacityLabel: document.getElementById('panel-opacity-label') as HTMLElement,
+    reset: document.getElementById('appearance-reset') as HTMLButtonElement,
+  },
+  appearanceLists,
+  (settings) => {
+    appearance = settings;
+    applyAppearance();
+  },
+);
+
+/** Current-line highlight radius in mm: a share of the bead width, so it reads at any print scale. */
+function highlightRadius(): number {
+  return (Number(extrusionWidthSlider.value) * appearance.segmentSizePct) / 100 / 2;
+}
+
+/** Applies the appearance settings to the scene, the toolpath (if any) and the overlay panels. */
+function applyAppearance(): void {
+  viewerScene.setBackground(appearance.background as BackgroundMode, appearance.backgroundColor);
+  setLabelSizing(appearance.labelSizing === 'screen' ? { mode: 'screen', px: appearance.labelPx } : { mode: 'world' });
+  currentMoveHighlight.setRadius(highlightRadius());
+  viewer.style.setProperty('--panel-opacity', String(appearance.panelOpacityPct / 100));
+  applyToolpathAppearance();
+}
+
+function applyToolpathAppearance(): void {
+  if (!currentToolpath) return;
+  currentToolpath.setMaterialColor(appearance.materialColor);
+  currentToolpath.setColorMode(appearance.colorMode as ColorMode);
+  currentToolpath.setRenderMode(appearance.renderMode as RenderMode);
+  currentToolpath.setPointMarkerSize(appearance.markerSizePct / 100);
+}
+applyAppearance();
 
 playSpeedSelect.value = String(viewOptions.playbackSpeed);
 if (playSpeedSelect.value === '') playSpeedSelect.value = '10';
@@ -335,25 +408,17 @@ toggleTravel.addEventListener('change', () => {
   currentToolpath?.setShowTravel(toggleTravel.checked);
 });
 
-colorModeSelect.addEventListener('change', () => {
-  currentToolpath?.setColorMode(colorModeSelect.value as ColorMode);
-});
-
 settingsToggle.addEventListener('click', () => {
   const isHidden = settingsPanel.hidden;
   settingsPanel.hidden = !isHidden;
   settingsToggle.setAttribute('aria-expanded', String(isHidden));
 });
 
-renderModeSelect.addEventListener('change', () => {
-  currentToolpath?.setRenderMode(renderModeSelect.value as RenderMode);
-});
-
 extrusionWidthSlider.addEventListener('input', () => {
   const width = Number(extrusionWidthSlider.value);
   extrusionWidthLabel.textContent = `${width.toFixed(2)} mm`;
   currentToolpath?.setExtrusionWidth(width);
-  currentMoveHighlight.setRadius(width * 0.6);
+  currentMoveHighlight.setRadius(highlightRadius());
 });
 
 layerHeightSlider.addEventListener('input', () => {
@@ -372,13 +437,26 @@ toggleIssueMarkers.addEventListener('change', () => refreshIssueMarkers());
 
 loadNewButton.addEventListener('click', () => fileInput.click());
 
-measureToggle.addEventListener('click', () => {
-  const enabled = measureToggle.getAttribute('aria-pressed') !== 'true';
-  measureToggle.setAttribute('aria-pressed', String(enabled));
-  measureToggle.textContent = enabled ? 'On' : 'Off';
+/** One measure state, shown by the toolbar button, the Details switch and the hint over the canvas. */
+function setMeasuring(enabled: boolean): void {
+  measureToggle.setAttribute('aria-checked', String(enabled));
+  viewMeasureButton.setAttribute('aria-pressed', String(enabled));
+  measureHint.hidden = !enabled;
   canvas.classList.toggle('measuring', enabled);
   measureTool.setEnabled(enabled);
   if (enabled) syncMeasureVisibility();
+}
+
+measureToggle.addEventListener('click', () => setMeasuring(!measureTool.getState().enabled));
+viewMeasureButton.addEventListener('click', () => setMeasuring(!measureTool.getState().enabled));
+
+// M toggles measuring, Esc stops it (unless typing in a field).
+document.addEventListener('keydown', (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey || viewer.hidden) return;
+  const target = event.target as HTMLElement;
+  if (target.closest('input:not([type=range]), select, textarea, [contenteditable]')) return;
+  if (event.key === 'm' || event.key === 'M') setMeasuring(!measureTool.getState().enabled);
+  else if (event.key === 'Escape' && measureTool.getState().enabled) setMeasuring(false);
 });
 
 measureClear.addEventListener('click', () => measureTool.clear());
@@ -560,17 +638,28 @@ function setInspectorOpen(open: boolean): void {
   }
 }
 
+function setDetailsOpen(open: boolean): void {
+  sidebarPanel.hidden = !open;
+  detailsToggle.setAttribute('aria-pressed', String(open));
+  viewOptions.detailsOpen = open;
+  saveViewOptions(viewOptions);
+}
+
+detailsToggle.addEventListener('click', () => setDetailsOpen(sidebarPanel.hidden));
+sidebarClose.addEventListener('click', () => setDetailsOpen(false));
+setDetailsOpen(viewOptions.detailsOpen);
+
 inspectorToggle.addEventListener('click', () => setInspectorOpen(inspectorPanel.hidden));
 inspectorClose.addEventListener('click', () => setInspectorOpen(false));
 setInspectorOpen(viewOptions.inspectorOpen);
 
-// "I" toggles the inspector, unless typing in a field.
+// "I" toggles the inspector, "D" the details panel, unless typing in a field.
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'i' && event.key !== 'I') return;
   if (event.ctrlKey || event.metaKey || event.altKey || viewer.hidden) return;
   const target = event.target as HTMLElement;
   if (target.closest('input, select, textarea, [contenteditable]')) return;
-  setInspectorOpen(inspectorPanel.hidden);
+  if (event.key === 'i' || event.key === 'I') setInspectorOpen(inspectorPanel.hidden);
+  else if (event.key === 'd' || event.key === 'D') setDetailsOpen(sidebarPanel.hidden);
 });
 
 optInspectorFollow.addEventListener('change', () => {
@@ -681,7 +770,7 @@ function updateCurrentLineVisuals(line: number): void {
 
   currentMoveHighlight.object.visible = optHighlightLine.checked;
   currentMoveHighlight.show(optHighlightLine.checked ? moves.slice(start, end) : []);
-  currentMoveHighlight.setRadius(Number(extrusionWidthSlider.value) * 0.6);
+  currentMoveHighlight.setRadius(highlightRadius());
 
   updateFollowPoint();
 }
@@ -885,8 +974,7 @@ function showParsedResult(result: ParseResult, fresh: boolean): void {
   viewerScene.scene.add(currentToolpath.object);
   currentToolpath.setShowTravel(toggleTravel.checked);
   currentToolpath.setShowExtrusion(toggleExtrusion.checked);
-  currentToolpath.setColorMode(colorModeSelect.value as ColorMode);
-  currentToolpath.setRenderMode(renderModeSelect.value as RenderMode);
+  applyToolpathAppearance();
 
   if (fresh) {
     // Prefer the file's own declared bead width/layer height, then sizes

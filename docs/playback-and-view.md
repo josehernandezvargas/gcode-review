@@ -41,9 +41,9 @@ desktop default.
 
 ## View controls
 
-- **View toolbar** (top-left of the canvas): Top, Front, Right, Iso, Fit,
-  and **Ortho** (orthographic/perspective). Keys: `1` Top, `2` Front,
-  `3` Right, `4` Iso, `0` or `F` Fit, `5` Ortho.
+- **View toolbar** (top centre of the canvas): Top, Front, Right, Iso, Fit,
+  **Ortho** (orthographic/perspective) and **Measure**. Keys: `1` Top,
+  `2` Front, `3` Right, `4` Iso, `0` or `F` Fit, `5` Ortho, `M` Measure.
 - **Extrusion / Travel** (controls bar): show or hide each move type.
 - **Settings → Layers from**: hides everything below a layer, to look inside
   the print. The top of the range is the scrubber. **Single layer** shows only
@@ -56,8 +56,10 @@ Projection and the toggles are saved with the other view options
 ## Labels
 
 Bounding-box dimensions, scale-bar numbers and the measured distance are
-vector text with a fixed size in millimetres. They scale with the model when
-you zoom and stay sharp at any zoom level, and they turn to face the camera.
+vector text that stays sharp at any zoom and turns to face the camera. By
+default their size is in millimetres, so they scale with the model when you
+zoom; Settings → Appearance → Labels → *Fixed screen size* keeps them a set
+number of pixels tall instead. See [appearance.md](appearance.md).
 
 ## Where the code lives
 

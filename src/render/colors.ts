@@ -16,7 +16,7 @@ import * as THREE from 'three';
  *    overlay, current-line highlight. Edit a value here and it applies the
  *    next time the theme is switched or a file is loaded.
  *
- * 2. Toolpath data colours (EXTRUSION_COLOR and below) — what the toolpath
+ * 2. Toolpath data colours (MATERIAL_PRESETS and below) — what the toolpath
  *    itself is painted with. These are the same in both themes on purpose:
  *    "orange = extrusion" or "red = infill" should not change meaning when
  *    you flip the background.
@@ -27,6 +27,8 @@ export type Theme = 'dark' | 'light';
 /** Scene colours that depend on the UI theme. Hex numbers are Three.js colours; strings are CSS colours for canvas-drawn text. */
 export interface SceneTheme {
   background: number;
+  /** "Gradient" background option: colour at the top and bottom of the view. */
+  backgroundGradient: { top: string; bottom: string };
   buildPlate: number;
   buildPlateOpacity: number;
   gridMajor: number;
@@ -48,6 +50,7 @@ export interface SceneTheme {
 export const SCENE_THEMES: Record<Theme, SceneTheme> = {
   dark: {
     background: 0x1a1a1a,
+    backgroundGradient: { top: '#2e333a', bottom: '#0e0f11' },
     buildPlate: 0x444444,
     buildPlateOpacity: 0.3,
     gridMajor: 0x666666,
@@ -62,6 +65,7 @@ export const SCENE_THEMES: Record<Theme, SceneTheme> = {
   },
   light: {
     background: 0xf3f4f6,
+    backgroundGradient: { top: '#ffffff', bottom: '#d3d8de' },
     buildPlate: 0xcfd4da,
     buildPlateOpacity: 0.55,
     gridMajor: 0x9aa1aa,
@@ -76,9 +80,35 @@ export const SCENE_THEMES: Record<Theme, SceneTheme> = {
   },
 };
 
+/** Starting colour of the "Solid colour" background option, before the user picks one. */
+export const DEFAULT_SOLID_BACKGROUND = '#20242a';
+
 // ---- Toolpath data colours (theme-independent) ------------------------------
 
-export const EXTRUSION_COLOR = new THREE.Color(0xff8c1a);
+/**
+ * Filament / material presets for "Color by: Material". The first entry is the
+ * default and matches the orange the viewer has always used for extrusion.
+ * The Settings panel lists these in order, followed by "Custom".
+ */
+export const MATERIAL_PRESETS: ReadonlyArray<{ id: string; name: string; color: string }> = [
+  { id: 'pla-orange', name: 'PLA orange', color: '#ff8c1a' },
+  { id: 'pla-white', name: 'PLA white', color: '#ecebe6' },
+  { id: 'pla-black', name: 'PLA black', color: '#3b3d40' },
+  { id: 'pla-red', name: 'PLA red', color: '#d7322e' },
+  { id: 'petg-blue', name: 'PETG translucent blue', color: '#4aa3df' },
+  { id: 'petg-green', name: 'PETG green', color: '#3fbf7f' },
+  { id: 'abs-grey', name: 'ABS grey', color: '#9aa0a6' },
+  { id: 'tpu-yellow', name: 'TPU yellow', color: '#f2c94c' },
+  { id: 'silk-silver', name: 'Silk silver', color: '#c9ced6' },
+  { id: 'silk-gold', name: 'Silk gold', color: '#d4a63a' },
+  { id: 'wood', name: 'Wood fill', color: '#a47148' },
+  { id: 'clay', name: 'Clay / terracotta', color: '#c0643a' },
+  { id: 'concrete', name: 'Concrete / mortar', color: '#a9a49b' },
+  { id: 'hydrogel', name: 'Bio-ink / hydrogel', color: '#f08ab4' },
+];
+export const DEFAULT_MATERIAL_ID = MATERIAL_PRESETS[0].id;
+
+export const EXTRUSION_COLOR = new THREE.Color(MATERIAL_PRESETS[0].color);
 export const TRAVEL_COLOR = new THREE.Color(0x3399ff);
 /** Highlight accent for the current-point marker shown in Points scrub mode. */
 export const POINT_MARKER_COLOR = 0x00ffa2;
@@ -112,6 +142,29 @@ export function layerToColor(layerIndex: number, totalLayers: number, out = new 
   const denom = Math.max(1, totalLayers);
   const hue = (layerIndex % denom) / denom;
   return out.setHSL(hue, 0.7, 0.55);
+}
+
+const HEIGHT_HUE_LOW = 260 / 360; // violet at the bed
+const HEIGHT_HUE_HIGH = 50 / 360; // yellow at the top
+
+/** Maps a Z height into a violet (bottom) -> yellow (top) gradient across the print's height. */
+export function heightToColor(z: number, minZ: number, maxZ: number, out = new THREE.Color()): THREE.Color {
+  const t = maxZ > minZ ? Math.min(1, Math.max(0, (z - minZ) / (maxZ - minZ))) : 0;
+  const hue = HEIGHT_HUE_LOW + (HEIGHT_HUE_HIGH - HEIGHT_HUE_LOW) * t;
+  return out.setHSL(hue, 0.75, 0.55);
+}
+
+/**
+ * "Color by: Extruder" — one colour per tool (T0, T1 …), repeating after
+ * eight. Moves before the file selects a tool count as T0.
+ */
+export const TOOL_COLORS = [0xff8c1a, 0x3fa7ff, 0x5ad16b, 0xe15bd0, 0xf2d43c, 0x37d6c8, 0xff5a5a, 0xa98bff].map(
+  (hex) => new THREE.Color(hex),
+);
+
+export function toolToColor(tool: number | undefined, out = new THREE.Color()): THREE.Color {
+  const index = Math.max(0, tool ?? 0) % TOOL_COLORS.length;
+  return out.copy(TOOL_COLORS[index]);
 }
 
 // Canonical feature-type colors, keyed by substrings found in Cura/PrusaSlicer/Slic3r

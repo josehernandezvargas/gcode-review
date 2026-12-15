@@ -8,9 +8,10 @@ scene lights in `src/render/scene.ts`, which are illumination, not palette).
 |---|---|---|
 | Page UI, dark theme — start screen, sidebar, controls, buttons, panels | `src/ui/style.css` | `:root { … }` block at the top |
 | Page UI, light theme | `src/ui/style.css` | `:root[data-theme='light'] { … }`, right below it |
-| 3D scene, per theme — background, build plate, grid, scale bar, machine volume box, bounding-box overlay, measurement overlay, current-line highlight | `src/render/colors.ts` | `SCENE_THEMES` (`dark` / `light` entries) |
-| Toolpath itself — extrusion, travel, point marker | `src/render/colors.ts` | `EXTRUSION_COLOR`, `TRAVEL_COLOR`, `POINT_MARKER_COLOR` |
-| "Color by speed / layer / feature type" palettes | `src/render/colors.ts` | `SPEED_HUE_*`, `layerToColor`, `FEATURE_COLOR_RULES` |
+| 3D scene, per theme — background, gradient background (`backgroundGradient`), build plate, grid, scale bar, machine volume box, bounding-box overlay, measurement overlay, current-line highlight | `src/render/colors.ts` | `SCENE_THEMES` (`dark` / `light` entries) |
+| Toolpath itself — material presets (extrusion colour), travel, point marker | `src/render/colors.ts` | `MATERIAL_PRESETS` (first entry is the default, `EXTRUSION_COLOR`), `TRAVEL_COLOR`, `POINT_MARKER_COLOR` |
+| "Color by speed / layer / height / extruder / feature type" palettes | `src/render/colors.ts` | `SPEED_HUE_*`, `layerToColor`, `HEIGHT_HUE_*`, `TOOL_COLORS`, `FEATURE_COLOR_RULES` |
+| Inspector / details overlay panels | `src/ui/style.css` | `--overlay-inset`, `--overlay-shadow` per theme; panel background is `--surface` mixed with transparency by the Panel opacity setting |
 | Analysis issue markers and measurement ΔX/ΔY/ΔZ axes | `src/render/colors.ts` | `ISSUE_COLORS`, `MEASURE_AXIS_COLORS` |
 
 Both files open with a `COLOUR SETTINGS` banner comment pointing at the
@@ -41,6 +42,8 @@ one token restyles every element that uses it:
 | `--code-motion`, `--code-command`, `--code-tool` | G-code inspector: G0–G3, other G/M words, T tool changes |
 | `--code-param` / `--code-value` | G-code inspector: parameter letters (X, E, F …) / their values |
 | `--code-comment`, `--code-text`, `--code-meta` | G-code inspector: comments, M117 message text, line numbers and checksums |
+| `--overlay-inset` | Inside the see-through inspector/details panels, replaces `--surface-sunken` with a light tint so insets don't paint an opaque block over the model |
+| `--overlay-shadow` | Drop shadow under the floating inspector/details panels |
 | `--row-current`, `--row-current-edge` | G-code inspector: background and left edge of the current line. Keep in step with `currentMove` in `SCENE_THEMES`, which marks the same line in 3D |
 
 `color-scheme` is set per theme too, which is what makes the browser's own
@@ -48,10 +51,12 @@ widgets — select dropdowns, range sliders, scrollbars — follow along.
 
 ## Data colours don't change with the theme
 
-The toolpath colours (`EXTRUSION_COLOR` and everything below it in
+The toolpath colours (`MATERIAL_PRESETS` and everything below it in
 `colors.ts`) are deliberately the same in light and dark mode: "orange means
 extrusion" or "red means infill" shouldn't change meaning when the background
-flips. Only the scenery around the toolpath is themed. If you add a colour
+flips. Only the scenery around the toolpath is themed. The user can still
+pick a material colour and a background (theme, gradient or solid colour) in
+Settings → Appearance; see [appearance.md](appearance.md). If you add a colour
 that sits *behind or around* the toolpath, put it in `SCENE_THEMES`; if it
 *encodes data*, put it with the data colours.
 

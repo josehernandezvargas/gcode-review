@@ -14,6 +14,9 @@ export interface BuildVolumeOptions {
 }
 
 export type ViewPreset = 'top' | 'front' | 'right' | 'iso';
+/** `theme`: the theme's flat background; `gradient`: the theme's vertical gradient; `solid`: a colour of the user's choosing. */
+export type BackgroundMode = 'theme' | 'gradient' | 'solid';
+export const BACKGROUND_MODES: readonly BackgroundMode[] = ['theme', 'gradient', 'solid'];
 export type Projection = 'perspective' | 'orthographic';
 export type ViewerCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 
@@ -35,6 +38,8 @@ export interface ViewerScene {
   /** Sizes/positions the build plate + grid, either fit to the model's own bounds or to a fixed machine volume. */
   setBuildVolume(options: BuildVolumeOptions): void;
   setScaleVisible(show: boolean): void;
+  /** Background behind the model. `color` is only used by `solid`. */
+  setBackground(mode: BackgroundMode, color?: string): void;
   /** Repaints background, plate, grid and scale bar for a theme. Leaves the camera where it is. */
   setTheme(theme: Theme): void;
   resize(): void;
@@ -102,6 +107,37 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
   const scene = new THREE.Scene();
   const background = new THREE.Color(palette.background);
   scene.background = background;
+  let backgroundMode: BackgroundMode = 'theme';
+  let backgroundSolid = '#000000';
+  let gradientTexture: THREE.CanvasTexture | null = null;
+
+  /** A 2×256 vertical gradient, stretched over the viewport by Three.js. */
+  function makeGradientTexture(top: string, bottom: string): THREE.CanvasTexture {
+    const gradientCanvas = document.createElement('canvas');
+    gradientCanvas.width = 2;
+    gradientCanvas.height = 256;
+    const ctx = gradientCanvas.getContext('2d')!;
+    const gradient = ctx.createLinearGradient(0, 0, 0, 256);
+    gradient.addColorStop(0, top);
+    gradient.addColorStop(1, bottom);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 2, 256);
+    const texture = new THREE.CanvasTexture(gradientCanvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }
+
+  function applyBackground(): void {
+    gradientTexture?.dispose();
+    gradientTexture = null;
+    if (backgroundMode === 'gradient') {
+      gradientTexture = makeGradientTexture(palette.backgroundGradient.top, palette.backgroundGradient.bottom);
+      scene.background = gradientTexture;
+      return;
+    }
+    background.set(backgroundMode === 'solid' ? backgroundSolid : palette.background);
+    scene.background = background;
+  }
   const axes = new THREE.AxesHelper(50);
   scene.add(axes);
   scene.add(new THREE.AmbientLight(0xffffff, 0.6));
@@ -261,7 +297,7 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
 
   function setTheme(theme: Theme): void {
     palette = SCENE_THEMES[theme];
-    background.set(palette.background);
+    applyBackground();
     if (currentOptions) buildScenery(currentOptions);
   }
 
@@ -444,6 +480,11 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
     setAxesVisible,
     setPlateVisible,
     setBuildVolume,
+    setBackground(mode: BackgroundMode, color?: string) {
+      backgroundMode = mode;
+      if (color) backgroundSolid = color;
+      applyBackground();
+    },
     setScaleVisible,
     setTheme,
     resize,

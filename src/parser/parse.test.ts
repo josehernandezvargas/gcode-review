@@ -183,4 +183,10 @@ describe('parseGCode', () => {
     expect(result.layers).toHaveLength(0);
     expect(result.bounds).toEqual({ min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } });
   });
+
+  it('tags moves with the active tool from bare T words, ignoring T on temperature commands', () => {
+    const text = ['G1 X1 E1', 'T1', 'M104 S210 T0', 'G1 X2 E2', 'M6 T2', 'G1 X3 E3'].join('\n');
+    const { moves } = parseGCode(text);
+    expect(moves.map((m) => m.tool)).toEqual([undefined, 1, 2]);
+  });
 });

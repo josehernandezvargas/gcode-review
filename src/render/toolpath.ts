@@ -1,11 +1,31 @@
 import * as THREE from 'three';
 import type { Layer, Move } from '../parser';
-import { EXTRUSION_COLOR, POINT_MARKER_COLOR, TRAVEL_COLOR, featureToColor, layerToColor, speedToColor } from './colors';
+import {
+  EXTRUSION_COLOR,
+  POINT_MARKER_COLOR,
+  TRAVEL_COLOR,
+  featureToColor,
+  heightToColor,
+  layerToColor,
+  speedToColor,
+  toolToColor,
+} from './colors';
 import { DESKTOP_PROFILE, type ScaleProfile } from './scale';
-import { createTubeMesh, type TubeMesh } from './tubes';
+import { createTubeMesh, type TubeMesh, type TubeStyle } from './tubes';
 
-export type ColorMode = 'move-type' | 'speed' | 'layer' | 'feature';
-export type RenderMode = 'lines' | 'tubes';
+/** `move-type` paints extrusion in the material colour and travel blue. */
+export type ColorMode = 'move-type' | 'feature' | 'speed' | 'layer' | 'height' | 'tool';
+export const COLOR_MODES: readonly ColorMode[] = ['move-type', 'feature', 'speed', 'layer', 'height', 'tool'];
+/** `tubes` is the lit, solid bead; `flat`, `wireframe` and `xray` are tube variants; `lines` is 1px lines. */
+export type RenderMode = 'tubes' | 'flat' | 'wireframe' | 'xray' | 'lines';
+export const RENDER_MODES: readonly RenderMode[] = ['tubes', 'flat', 'wireframe', 'xray', 'lines'];
+
+const TUBE_STYLE: Record<Exclude<RenderMode, 'lines'>, TubeStyle> = {
+  tubes: 'shaded',
+  flat: 'flat',
+  wireframe: 'wireframe',
+  xray: 'xray',
+};
 
 export const DEFAULT_EXTRUSION_WIDTH = DESKTOP_PROFILE.beadWidth.default;
 export const DEFAULT_LAYER_HEIGHT = DESKTOP_PROFILE.layerHeight.default;
@@ -24,6 +44,8 @@ export interface Toolpath {
   setVisibleThroughMove(moveIndex: number): void;
   setShowTravel(show: boolean): void;
   setColorMode(mode: ColorMode): void;
+  /** Extrusion colour for the `move-type` ("Material") colour mode, any CSS colour. */
+  setMaterialColor(color: string): void;
   setRenderMode(mode: RenderMode): void;
   /** Horizontal bead width (nozzle diameter) — the tube's cross-section is wider than it is tall. */
   setExtrusionWidth(width: number): void;
@@ -45,6 +67,8 @@ export interface Toolpath {
   setClipBelow(z: number | null): void;
   /** Shows/hides the highlighted sphere marking the last revealed point (Points scrub mode). */
   setPointMarkerVisible(visible: boolean): void;
+  /** Tool marker diameter as a fraction of the bead width (1 = as wide as the bead). */
+  setPointMarkerSize(fraction: number): void;
   /** Number of leading moves currently revealed by the scrubber. */
   getVisibleMoveCount(): number;
   dispose(): void;
@@ -55,6 +79,8 @@ interface ColorContext {
   minFeedrate: number;
   maxFeedrate: number;
   totalLayers: number;
+  minZ: number;
+  maxZ: number;
   /** Layer index of each move, parallel to the move subset being colored. */
   layerIndexFor: number[];
 }
@@ -74,6 +100,10 @@ function resolveMoveColor(
       return layerToColor(ctx.layerIndexFor[index], ctx.totalLayers, out);
     case 'feature':
       return featureToColor(move.feature, out);
+    case 'height':
+      return heightToColor((move.z0 + move.z1) / 2, ctx.minZ, ctx.maxZ, out);
+    case 'tool':
+      return toolToColor(move.tool, out);
     default:
       return out.copy(fallback);
   }
@@ -175,8 +205,10 @@ const PLACEHOLDER_MOVE: Move = { x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, extru
 
 function buildPointMarker(): THREE.Mesh {
   const geometry = new THREE.SphereGeometry(1, 16, 12);
-  const material = new THREE.MeshBasicMaterial({ color: POINT_MARKER_COLOR });
+  // Drawn over the toolpath so a marker thinner than the bead isn't buried in it.
+  const material = new THREE.MeshBasicMaterial({ color: POINT_MARKER_COLOR, depthTest: false, transparent: true });
   const marker = new THREE.Mesh(geometry, material);
+  marker.renderOrder = 11;
   marker.visible = false;
   marker.frustumCulled = false;
   return marker;
@@ -195,6 +227,8 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   const travelLayerIndex: number[] = [];
   let minFeedrate = Infinity;
   let maxFeedrate = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
 
   let layerCursor = 0;
   for (let i = 0; i < moves.length; i++) {
@@ -207,6 +241,10 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
       travelMoves.push(move);
       travelLayerIndex.push(layerCursor);
     }
+    if (move.extruding) {
+      minZ = Math.min(minZ, move.z0, move.z1);
+      maxZ = Math.max(maxZ, move.z0, move.z1);
+    }
     if (move.feedrate > 0) {
       minFeedrate = Math.min(minFeedrate, move.feedrate);
       maxFeedrate = Math.max(maxFeedrate, move.feedrate);
@@ -217,12 +255,21 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     maxFeedrate = 0;
   }
 
-  const extrudeCtx: ColorContext = { minFeedrate, maxFeedrate, totalLayers: layers.length, layerIndexFor: extrudeLayerIndex };
-  const travelCtx: ColorContext = { minFeedrate, maxFeedrate, totalLayers: layers.length, layerIndexFor: travelLayerIndex };
+  if (!Number.isFinite(minZ)) {
+    minZ = 0;
+    maxZ = 0;
+  }
+
+  const ranges = { minFeedrate, maxFeedrate, minZ, maxZ, totalLayers: layers.length };
+  const extrudeCtx: ColorContext = { ...ranges, layerIndexFor: extrudeLayerIndex };
+  const travelCtx: ColorContext = { ...ranges, layerIndexFor: travelLayerIndex };
+  const materialColor = EXTRUSION_COLOR.clone();
+  let colorMode: ColorMode = 'move-type';
+  let markerFraction = 0.6;
 
   const extrusionGeometry = buildLineGeometry(extrudeMoves);
   const travelGeometry = buildLineGeometry(travelMoves);
-  applyLineColors(extrusionGeometry, extrudeMoves, 'move-type', EXTRUSION_COLOR, extrudeCtx);
+  applyLineColors(extrusionGeometry, extrudeMoves, 'move-type', materialColor, extrudeCtx);
   applyLineColors(travelGeometry, travelMoves, 'move-type', TRAVEL_COLOR, travelCtx);
 
   const extrusionLinesMaterial = new THREE.LineBasicMaterial({ vertexColors: true });
@@ -236,7 +283,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   let extrusionWidth = profile.beadWidth.default;
   let layerHeight = profile.layerHeight.default;
   const extrusionTubes: TubeMesh = createTubeMesh(extrudeMoves, extrusionWidth / 2, layerHeight / 2);
-  applyTubeColors(extrusionTubes.mesh, extrudeMoves, 'move-type', EXTRUSION_COLOR, extrudeCtx);
+  applyTubeColors(extrusionTubes.mesh, extrudeMoves, 'move-type', materialColor, extrudeCtx);
   extrusionTubes.mesh.frustumCulled = false;
   extrusionTubes.mesh.visible = false;
 
@@ -255,7 +302,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   const partialTube = createTubeMesh([PLACEHOLDER_MOVE], extrusionWidth / 2, layerHeight / 2);
   partialTube.mesh.frustumCulled = false;
   partialTube.mesh.visible = false;
-  partialTube.mesh.setColorAt(0, new THREE.Color(EXTRUSION_COLOR));
+  partialTube.mesh.setColorAt(0, materialColor);
 
   const group = new THREE.Group();
   group.add(extrusionLines, extrusionTubes.mesh, travelLines, partialLine, partialTube.mesh, pointMarker);
@@ -322,8 +369,8 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     }
     const extruding = moves[partialIndex].extruding;
     const shown = extruding ? showExtrusion : showTravel;
-    partialTube.mesh.visible = shown && extruding && renderMode === 'tubes';
-    partialLine.visible = shown && !(extruding && renderMode === 'tubes');
+    partialTube.mesh.visible = shown && extruding && renderMode !== 'lines';
+    partialLine.visible = shown && !(extruding && renderMode !== 'lines');
   }
 
   const partialColor = new THREE.Color();
@@ -379,7 +426,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   function setShowExtrusion(show: boolean): void {
     showExtrusion = show;
     extrusionLines.visible = show && renderMode === 'lines';
-    extrusionTubes.mesh.visible = show && renderMode === 'tubes';
+    extrusionTubes.mesh.visible = show && renderMode !== 'lines';
     syncPartialVisibility();
   }
 
@@ -387,10 +434,10 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   const clippedMaterials: THREE.Material[] = [
     extrusionLinesMaterial,
     travelMaterial,
-    extrusionTubes.mesh.material as THREE.Material,
+    ...extrusionTubes.materials,
     partialExtrusionMaterial,
     partialTravelMaterial,
-    partialTube.mesh.material as THREE.Material,
+    ...partialTube.materials,
   ];
 
   let clipped = false;
@@ -408,28 +455,44 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   }
 
   function setColorMode(mode: ColorMode): void {
-    applyLineColors(extrusionGeometry, extrudeMoves, mode, EXTRUSION_COLOR, extrudeCtx);
+    colorMode = mode;
+    applyLineColors(extrusionGeometry, extrudeMoves, mode, materialColor, extrudeCtx);
     applyLineColors(travelGeometry, travelMoves, mode, TRAVEL_COLOR, travelCtx);
-    applyTubeColors(extrusionTubes.mesh, extrudeMoves, mode, EXTRUSION_COLOR, extrudeCtx);
+    applyTubeColors(extrusionTubes.mesh, extrudeMoves, mode, materialColor, extrudeCtx);
     if (partialIndex >= 0) setProgress(partialIndex, partialFraction);
+  }
+
+  function setMaterialColor(color: string): void {
+    const next = new THREE.Color(color);
+    if (next.equals(materialColor)) return;
+    materialColor.copy(next);
+    if (colorMode === 'move-type') setColorMode(colorMode);
   }
 
   function setRenderMode(mode: RenderMode): void {
     renderMode = mode;
+    if (mode !== 'lines') {
+      extrusionTubes.setStyle(TUBE_STYLE[mode]);
+      partialTube.setStyle(TUBE_STYLE[mode]);
+    }
     setShowExtrusion(showExtrusion);
+  }
+
+  function updateMarkerScale(): void {
+    pointMarker.scale.setScalar(Math.max((extrusionWidth * markerFraction) / 2, 1e-3));
   }
 
   function setExtrusionWidth(width: number): void {
     extrusionWidth = Math.max(profile.beadWidth.min, Math.min(width, profile.beadWidth.max));
     extrusionTubes.setBeadSize(extrusionWidth / 2, layerHeight / 2);
     partialTube.setBeadSize(extrusionWidth / 2, layerHeight / 2);
+    updateMarkerScale();
   }
 
   function setLayerHeight(height: number): void {
     layerHeight = Math.max(profile.layerHeight.min, Math.min(height, profile.layerHeight.max));
     extrusionTubes.setBeadSize(extrusionWidth / 2, layerHeight / 2);
     partialTube.setBeadSize(extrusionWidth / 2, layerHeight / 2);
-    pointMarker.scale.setScalar(layerHeight);
   }
 
   function setPointMarkerVisible(visible: boolean): void {
@@ -451,7 +514,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   }
 
   setVisibleThroughLayer(layers.length - 1);
-  pointMarker.scale.setScalar(layerHeight);
+  updateMarkerScale();
 
   return {
     object: group,
@@ -466,10 +529,15 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     setClipBelow,
     setShowTravel,
     setColorMode,
+    setMaterialColor,
     setRenderMode,
     setExtrusionWidth,
     setLayerHeight,
     setPointMarkerVisible,
+    setPointMarkerSize(fraction: number) {
+      markerFraction = Math.max(0.02, fraction);
+      updateMarkerScale();
+    },
     getVisibleMoveCount: () => visibleMoveCount,
     dispose,
   };

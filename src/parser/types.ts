@@ -17,6 +17,12 @@ export interface Move {
   /** Slicer feature/type tag from the nearest preceding `;TYPE:` comment (e.g. "WALL-OUTER", "FILL"), if any. */
   feature?: string;
   /**
+   * Active extruder/tool from the last bare `T<n>` (or `M6 T<n>`) before this
+   * move. Absent until the file selects a tool, so single-extruder files keep
+   * no extra field.
+   */
+  tool?: number;
+  /**
    * 0-based index of the source line that produced this move (same split as
    * ParseResult.lineCount: `text.split(/\r?\n/)`). An arc's subdivided
    * segments all share their G2/G3 line. Non-decreasing across `moves`.

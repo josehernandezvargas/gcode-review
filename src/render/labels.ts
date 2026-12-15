@@ -12,7 +12,22 @@ import fontData from 'three/examples/fonts/helvetiker_regular.typeface.json';
  * world millimetres they grow and shrink with the model like any other part
  * of the scene. Each label turns to face the camera every frame (a
  * billboard), in both perspective and orthographic views.
+ *
+ * Label sizing has two modes, set globally with `setLabelSizing`:
+ * - `world`: text height is in millimetres (set per label with
+ *   `setLabelHeight`), so it scales with the model as you zoom.
+ * - `screen`: text is a fixed number of CSS pixels tall whatever the zoom,
+ *   like a CAD dimension. The size is recomputed for each label every frame
+ *   from its distance to the camera.
  */
+
+export type LabelSizing = { mode: 'world' } | { mode: 'screen'; px: number };
+
+let sizing: LabelSizing = { mode: 'world' };
+
+export function setLabelSizing(next: LabelSizing): void {
+  sizing = next;
+}
 
 let font: Font | null = null;
 function getFont(): Font {
@@ -24,6 +39,27 @@ function getFont(): Font {
 const GLYPH_SCALE = 0.7;
 
 const parentQuaternion = new THREE.Quaternion();
+const labelWorldPosition = new THREE.Vector3();
+const parentWorldScale = new THREE.Vector3();
+const viewportSize = new THREE.Vector2();
+const toLabel = new THREE.Vector3();
+const cameraForward = new THREE.Vector3();
+
+/** World units covered by one CSS pixel at the label's depth. */
+function worldPerPixel(renderer: THREE.WebGLRenderer, camera: THREE.Camera, label: THREE.Object3D): number {
+  renderer.getSize(viewportSize);
+  const heightPx = Math.max(viewportSize.y, 1);
+  if (camera instanceof THREE.OrthographicCamera) {
+    return (camera.top - camera.bottom) / camera.zoom / heightPx;
+  }
+  if (camera instanceof THREE.PerspectiveCamera) {
+    label.getWorldPosition(labelWorldPosition);
+    camera.getWorldDirection(cameraForward);
+    const depth = Math.max(toLabel.subVectors(labelWorldPosition, camera.position).dot(cameraForward), camera.near);
+    return (2 * depth * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / camera.zoom / heightPx;
+  }
+  return 1;
+}
 
 /**
  * A camera-facing text label. Its geometry is centred on the origin with
@@ -47,7 +83,13 @@ export function makeLabel(text: string, color: string): THREE.Mesh {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.renderOrder = 10;
   mesh.frustumCulled = false;
-  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+  mesh.onBeforeRender = (renderer, _scene, camera) => {
+    if (sizing.mode === 'screen') {
+      const parentScale = mesh.parent ? mesh.parent.getWorldScale(parentWorldScale).x || 1 : 1;
+      mesh.scale.setScalar((sizing.px * worldPerPixel(renderer, camera, mesh) * GLYPH_SCALE) / parentScale);
+    } else {
+      mesh.scale.setScalar((mesh.userData.worldHeight ?? 1) * GLYPH_SCALE);
+    }
     // Face the camera: world rotation = camera rotation, undoing any parent rotation.
     if (mesh.parent) {
       mesh.parent.getWorldQuaternion(parentQuaternion).invert();
@@ -62,6 +104,7 @@ export function makeLabel(text: string, color: string): THREE.Mesh {
 
 /** Sets a label's height in world units (mm). */
 export function setLabelHeight(label: THREE.Object3D, height: number): void {
+  label.userData.worldHeight = height;
   label.scale.setScalar(height * GLYPH_SCALE);
 }
 

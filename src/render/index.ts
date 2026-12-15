@@ -1,6 +1,7 @@
 export { createViewerScene } from './scene';
-export type { ViewerScene, BuildVolumeOptions, ViewPreset, Projection, ViewerCamera } from './scene';
-export { buildToolpath, DEFAULT_EXTRUSION_WIDTH, DEFAULT_LAYER_HEIGHT } from './toolpath';
+export type { ViewerScene, BuildVolumeOptions, ViewPreset, Projection, ViewerCamera, BackgroundMode } from './scene';
+export { BACKGROUND_MODES } from './scene';
+export { buildToolpath, DEFAULT_EXTRUSION_WIDTH, DEFAULT_LAYER_HEIGHT, COLOR_MODES, RENDER_MODES } from './toolpath';
 export type { Toolpath, ColorMode, RenderMode, LayerCount } from './toolpath';
 export {
   MACHINE_PRESETS,
@@ -25,7 +26,9 @@ export { createBoundingBoxHelper, createIssueMarkers } from './annotations';
 export type { Annotation } from './annotations';
 export { createMeasureTool } from './measure';
 export type { MeasureTool, MeasureState, MeasureResult } from './measure';
-export { SCENE_THEMES } from './colors';
+export { SCENE_THEMES, MATERIAL_PRESETS, DEFAULT_MATERIAL_ID, DEFAULT_SOLID_BACKGROUND } from './colors';
+export { setLabelSizing } from './labels';
+export type { LabelSizing } from './labels';
 export type { Theme, SceneTheme } from './colors';
 export { createCurrentMoveHighlight } from './highlight';
 export type { CurrentMoveHighlight } from './highlight';
