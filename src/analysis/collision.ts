@@ -1,11 +1,12 @@
 import type { PackedToolpath } from './pack';
+import { IssueCollector, cellKey, intersectSegments, walkCells, type Crossing } from './grid';
 import type {
   AnalysisOptions,
   AnalysisReport,
   AnalysisSummary,
-  Issue,
+  CollisionOptions,
+  CollisionReport,
   IssueGroup,
-  IssueKind,
 } from './types';
 
 /**
@@ -23,121 +24,14 @@ const DEFAULT_ENDPOINT_TOLERANCE_MM = 0.4;
 const DEFAULT_MAX_ISSUES_PER_GROUP = 200;
 /** XY bucket size for the same-layer segment index, in mm. */
 const GRID_CELL_MM = 4;
-/** Guards the DDA walk against absurd coordinates in a malformed file. */
-const MAX_CELLS_PER_WALK = 4096;
-/** Total segment-pair tests before the collision scan gives up and reports truncation. */
-const PAIR_TEST_BUDGET = 20_000_000;
+/**
+ * Total segment-pair tests before the crossing scan gives up and reports
+ * truncation. The scan only runs when asked for, so it may take a few
+ * seconds on a large file.
+ */
+const PAIR_TEST_BUDGET = 150_000_000;
 const Z_EPSILON = 1e-4;
 const PLATE_EPSILON = 1e-3;
-
-/** Cell key packing: exact in a double for cell coordinates within +/-2^20. */
-const CELL_OFFSET = 1 << 20;
-const CELL_STRIDE = 1 << 21;
-
-function cellKey(cx: number, cy: number): number {
-  return (cx + CELL_OFFSET) * CELL_STRIDE + (cy + CELL_OFFSET);
-}
-
-/**
- * Visits every grid cell a 2D segment passes through (Amanatides–Woo). The
- * visitor returns false to stop the walk early.
- */
-function walkCells(
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  cell: number,
-  visit: (cx: number, cy: number) => boolean,
-): void {
-  let cx = Math.floor(x0 / cell);
-  let cy = Math.floor(y0 / cell);
-  const endX = Math.floor(x1 / cell);
-  const endY = Math.floor(y1 / cell);
-
-  const dx = x1 - x0;
-  const dy = y1 - y0;
-  const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
-  const stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
-  const tDeltaX = stepX !== 0 ? cell / Math.abs(dx) : Infinity;
-  const tDeltaY = stepY !== 0 ? cell / Math.abs(dy) : Infinity;
-  let tMaxX = stepX > 0 ? ((cx + 1) * cell - x0) / dx : stepX < 0 ? (cx * cell - x0) / dx : Infinity;
-  let tMaxY = stepY > 0 ? ((cy + 1) * cell - y0) / dy : stepY < 0 ? (cy * cell - y0) / dy : Infinity;
-
-  for (let i = 0; i < MAX_CELLS_PER_WALK; i++) {
-    if (!visit(cx, cy)) return;
-    if (cx === endX && cy === endY) return;
-    if (tMaxX < tMaxY) {
-      cx += stepX;
-      tMaxX += tDeltaX;
-    } else {
-      cy += stepY;
-      tMaxY += tDeltaY;
-    }
-    if (tMaxX > 1 && tMaxY > 1 && (cx !== endX || cy !== endY)) {
-      // Past the far end without landing on the end cell: floating-point
-      // drift, not a real cell. Visit the end cell and stop.
-      visit(endX, endY);
-      return;
-    }
-  }
-}
-
-interface Crossing {
-  x: number;
-  y: number;
-}
-
-/** Proper (non-parallel) segment intersection in XY, or null. */
-function intersectSegments(
-  ax0: number,
-  ay0: number,
-  ax1: number,
-  ay1: number,
-  bx0: number,
-  by0: number,
-  bx1: number,
-  by1: number,
-): Crossing | null {
-  const rx = ax1 - ax0;
-  const ry = ay1 - ay0;
-  const sx = bx1 - bx0;
-  const sy = by1 - by0;
-  const denom = rx * sy - ry * sx;
-  // Collinear overlaps are not crossings in any useful sense here (a travel
-  // running along a bead), so parallel pairs are skipped.
-  if (Math.abs(denom) < 1e-12) return null;
-
-  const qpx = bx0 - ax0;
-  const qpy = by0 - ay0;
-  const t = (qpx * sy - qpy * sx) / denom;
-  if (t < 0 || t > 1) return null;
-  const u = (qpx * ry - qpy * rx) / denom;
-  if (u < 0 || u > 1) return null;
-
-  return { x: ax0 + t * rx, y: ay0 + t * ry };
-}
-
-/** Collects at most `limit` issues of one kind while counting every occurrence. */
-class IssueCollector {
-  count = 0;
-  readonly issues: Issue[] = [];
-
-  constructor(
-    readonly kind: IssueKind,
-    readonly label: string,
-    private readonly limit: number,
-  ) {}
-
-  add(issue: Issue): void {
-    this.count++;
-    if (this.issues.length < this.limit) this.issues.push(issue);
-  }
-
-  toGroup(): IssueGroup {
-    return { kind: this.kind, label: this.label, count: this.count, issues: this.issues };
-  }
-}
 
 function summarize(packed: PackedToolpath): AnalysisSummary {
   const { moveCount, positions, extruding, layerZ } = packed;
@@ -262,19 +156,32 @@ function isOutside(x: number, y: number, z: number, volume: NonNullable<Analysis
 }
 
 /**
- * Nozzle-drag check: a travel that stays at (or below) the height of material
- * already deposited on the same layer and crosses one of those beads will
- * scrape it. Slicers avoid this with a Z-hop or by routing around perimeters;
- * a file full of these usually means both were switched off.
+ * Same-layer crossing checks, sharing one XY grid of the beads laid so far on
+ * each layer:
+ *
+ * - **Travel collision** (nozzle drag): a travel that stays at (or below) the
+ *   height of material already deposited on the same layer and crosses one of
+ *   those beads will scrape it. Slicers avoid this with a Z-hop or by routing
+ *   around perimeters; a file full of these usually means both were switched
+ *   off.
+ * - **Path crossing**: an extruding move that crosses a bead laid earlier on
+ *   the same layer deposits material twice at the crossing. Normal for grid
+ *   or triangle infill in thermoplastics; a real defect (a blob a layer high,
+ *   that the next layer collides with) for clay and concrete.
  */
-function checkTravelCollisions(
+function checkLayerCrossings(
   packed: PackedToolpath,
-  options: Required<Pick<AnalysisOptions, 'endpointToleranceMm' | 'maxIssuesPerGroup'>>,
-): { group: IssueGroup; truncated: boolean } {
+  options: { endpointToleranceMm: number; maxIssuesPerGroup: number },
+): { groups: IssueGroup[]; truncated: boolean } {
   const { positions, extruding, layerStart, layerEnd, layerZ } = packed;
-  const collector = new IssueCollector(
+  const travelCollector = new IssueCollector(
     'travel-collision',
     'Travel crosses printed material (no Z-hop)',
+    options.maxIssuesPerGroup,
+  );
+  const crossingCollector = new IssueCollector(
+    'path-crossing',
+    'Bead crosses a bead of the same layer',
     options.maxIssuesPerGroup,
   );
 
@@ -285,9 +192,80 @@ function checkTravelCollisions(
   let budget = PAIR_TEST_BUDGET;
   let truncated = false;
 
+  /**
+   * First crossing of move `i` with a bead already in the grid, ignoring
+   * touches near its own endpoints. `maxZ` skips beads lower than the move
+   * (a Z-hop clears them); `skipFrom` skips the move's immediate
+   * predecessors on the same path.
+   */
+  function firstCrossing(i: number, minZ: number, skipFrom: number): Crossing | null {
+    const o = i * 6;
+    const x0 = positions[o];
+    const y0 = positions[o + 1];
+    const x1 = positions[o + 3];
+    const y1 = positions[o + 4];
+    const queryId = i + 1;
+    const minX = Math.min(x0, x1);
+    const maxX = Math.max(x0, x1);
+    const minY = Math.min(y0, y1);
+    const maxY = Math.max(y0, y1);
+    // A one-slot array rather than a `let`: the assignment happens inside a
+    // callback, which control-flow narrowing doesn't follow.
+    const hit: Crossing[] = [];
+
+    walkCells(x0, y0, x1, y1, GRID_CELL_MM, (cx, cy) => {
+      const bucket = grid.get(cellKey(cx, cy));
+      if (!bucket) return true;
+      for (const candidate of bucket) {
+        if (lastSeen[candidate] === queryId) continue;
+        lastSeen[candidate] = queryId;
+        if (candidate >= skipFrom) continue;
+        if (budget-- <= 0) {
+          truncated = true;
+          return false;
+        }
+        const c = candidate * 6;
+        // The bead's top sits at the nozzle height that laid it; a move
+        // above that clears it.
+        if (minZ > Math.max(positions[c + 2], positions[c + 5]) + Z_EPSILON) continue;
+        // Bounding-box reject before the intersection math. Most candidates
+        // share a cell with the move without going near it — infill lines
+        // in particular — and this is several times cheaper than the full test.
+        if (Math.min(positions[c], positions[c + 3]) > maxX) continue;
+        if (Math.max(positions[c], positions[c + 3]) < minX) continue;
+        if (Math.min(positions[c + 1], positions[c + 4]) > maxY) continue;
+        if (Math.max(positions[c + 1], positions[c + 4]) < minY) continue;
+        const crossing = intersectSegments(
+          x0,
+          y0,
+          x1,
+          y1,
+          positions[c],
+          positions[c + 1],
+          positions[c + 3],
+          positions[c + 4],
+        );
+        if (!crossing) continue;
+        // A move starts where the previous bead ended and ends where the
+        // next one begins; those touches are not collisions.
+        if (Math.hypot(crossing.x - x0, crossing.y - y0) <= tolerance) continue;
+        if (Math.hypot(crossing.x - x1, crossing.y - y1) <= tolerance) continue;
+        // The crossed bead's own endpoints are touches too (infill meeting a wall).
+        if (Math.hypot(crossing.x - positions[c], crossing.y - positions[c + 1]) <= tolerance) continue;
+        if (Math.hypot(crossing.x - positions[c + 3], crossing.y - positions[c + 4]) <= tolerance) continue;
+        hit.push(crossing);
+        return false;
+      }
+      return true;
+    });
+    return hit[0] ?? null;
+  }
+
   for (let layer = 0; layer < layerZ.length && !truncated; layer++) {
     grid.clear();
     let depositedTopZ = -Infinity;
+    /** First move of the current continuous extrusion path: a path may not "cross" its own last few segments. */
+    let pathStart = layerStart[layer];
 
     for (let i = layerStart[layer]; i < layerEnd[layer]; i++) {
       const o = i * 6;
@@ -298,6 +276,18 @@ function checkTravelCollisions(
       if (x0 === x1 && y0 === y1) continue; // pure Z or zero-length move
 
       if (extruding[i]) {
+        if (i > 0 && !extruding[i - 1]) pathStart = i;
+        // Two segments back is the nearest a path can genuinely cross itself.
+        const crossing = firstCrossing(i, -Infinity, Math.max(pathStart, i - 2));
+        if (crossing) {
+          crossingCollector.add({
+            kind: 'path-crossing',
+            moveIndex: i,
+            layerIndex: layer,
+            point: { x: crossing.x, y: crossing.y, z: positions[o + 5] },
+            message: `Layer ${layer + 1}: bead crosses an earlier bead at X${crossing.x.toFixed(1)} Y${crossing.y.toFixed(1)}`,
+          });
+        }
         depositedTopZ = Math.max(depositedTopZ, positions[o + 2], positions[o + 5]);
         walkCells(x0, y0, x1, y1, GRID_CELL_MM, (cx, cy) => {
           const key = cellKey(cx, cy);
@@ -313,60 +303,9 @@ function checkTravelCollisions(
       // Clear of everything laid down so far on this layer — a Z-hop.
       if (travelMinZ > depositedTopZ + Z_EPSILON) continue;
 
-      const queryId = i + 1;
-      const travelMinX = Math.min(x0, x1);
-      const travelMaxX = Math.max(x0, x1);
-      const travelMinY = Math.min(y0, y1);
-      const travelMaxY = Math.max(y0, y1);
-      // A one-slot array rather than a `let`: the assignment happens inside a
-      // callback, which control-flow narrowing doesn't follow.
-      const hit: Crossing[] = [];
-
-      walkCells(x0, y0, x1, y1, GRID_CELL_MM, (cx, cy) => {
-        const bucket = grid.get(cellKey(cx, cy));
-        if (!bucket) return true;
-        for (const candidate of bucket) {
-          if (lastSeen[candidate] === queryId) continue;
-          lastSeen[candidate] = queryId;
-          if (budget-- <= 0) {
-            truncated = true;
-            return false;
-          }
-          const c = candidate * 6;
-          // The bead's top sits at the nozzle height that laid it; a travel
-          // above that clears it.
-          if (travelMinZ > Math.max(positions[c + 2], positions[c + 5]) + Z_EPSILON) continue;
-          // Bounding-box reject before the intersection math. Most candidates
-          // share a cell with the travel without going near it — infill lines
-          // in particular — and this is several times cheaper than the full test.
-          if (Math.min(positions[c], positions[c + 3]) > travelMaxX) continue;
-          if (Math.max(positions[c], positions[c + 3]) < travelMinX) continue;
-          if (Math.min(positions[c + 1], positions[c + 4]) > travelMaxY) continue;
-          if (Math.max(positions[c + 1], positions[c + 4]) < travelMinY) continue;
-          const crossing = intersectSegments(
-            x0,
-            y0,
-            x1,
-            y1,
-            positions[c],
-            positions[c + 1],
-            positions[c + 3],
-            positions[c + 4],
-          );
-          if (!crossing) continue;
-          // A travel starts where the previous bead ended and ends where the
-          // next one begins; those touches are not collisions.
-          if (Math.hypot(crossing.x - x0, crossing.y - y0) <= tolerance) continue;
-          if (Math.hypot(crossing.x - x1, crossing.y - y1) <= tolerance) continue;
-          hit.push(crossing);
-          return false;
-        }
-        return true;
-      });
-
-      if (hit.length > 0) {
-        const crossing = hit[0];
-        collector.add({
+      const crossing = firstCrossing(i, travelMinZ, packed.moveCount);
+      if (crossing) {
+        travelCollector.add({
           kind: 'travel-collision',
           moveIndex: i,
           layerIndex: layer,
@@ -377,7 +316,225 @@ function checkTravelCollisions(
     }
   }
 
+  return { groups: [travelCollector.toGroup(), crossingCollector.toGroup()], truncated };
+}
+
+/** Height-map cell size as a share of the bead width. */
+const HEIGHT_CELL_SHARE = 0.5;
+/** Height-map cells allowed before the cell size is widened to bound memory. */
+const MAX_HEIGHT_CELLS = 4_000_000;
+/** Fine cells per coarse cell side: the coarse map lets a move skip whole areas lower than its tip. */
+const COARSE_FACTOR = 8;
+/** Fine-cell visits for the nozzle sweep before the scan stops and reports truncation. */
+const SWEEP_BUDGET = 400_000_000;
+
+/**
+ * Nozzle collision: the nozzle tip, and the clearance radius around it, must
+ * stay above every bead printed before. Beads are rasterised into an XY
+ * height map (the top of the tallest bead in each cell, which is the nozzle
+ * height that laid it); each move then sweeps its clearance disc over the
+ * map and is flagged where printed material stands taller than the tip.
+ *
+ * This catches what the same-layer check cannot: dropping back down next to
+ * a part that is already taller (sequential / one-at-a-time printing, a
+ * second tool, a non-planar pass), and travel moves that descend through the
+ * print.
+ */
+function checkNozzleCollisions(
+  packed: PackedToolpath,
+  options: { beadWidthMm: number; nozzleClearanceMm: number; maxIssuesPerGroup: number; layerHeightMm: number },
+): { group: IssueGroup; truncated: boolean } {
+  const { moveCount, positions, extruding, layerIndex } = packed;
+  const collector = new IssueCollector(
+    'nozzle-collision',
+    'Nozzle hits taller printed material',
+    options.maxIssuesPerGroup,
+  );
+  const w = Math.max(options.beadWidthMm, 1e-3);
+  const reach = options.nozzleClearanceMm + w / 2;
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < moveCount; i++) {
+    const o = i * 6;
+    minX = Math.min(minX, positions[o], positions[o + 3]);
+    maxX = Math.max(maxX, positions[o], positions[o + 3]);
+    minY = Math.min(minY, positions[o + 1], positions[o + 4]);
+    maxY = Math.max(maxY, positions[o + 1], positions[o + 4]);
+  }
+  if (!Number.isFinite(minX)) return { group: collector.toGroup(), truncated: false };
+  minX -= reach;
+  minY -= reach;
+  maxX += reach;
+  maxY += reach;
+
+  let cell = Math.max(w * HEIGHT_CELL_SHARE, 0.05);
+  const area = (maxX - minX) * (maxY - minY);
+  if (area / (cell * cell) > MAX_HEIGHT_CELLS) cell = Math.sqrt(area / MAX_HEIGHT_CELLS);
+  const cols = Math.max(1, Math.ceil((maxX - minX) / cell) + 1);
+  const rows = Math.max(1, Math.ceil((maxY - minY) / cell) + 1);
+  const height = new Float32Array(cols * rows).fill(-Infinity);
+  // Coarse max-height map over blocks of COARSE_FACTOR² cells. Nearly every
+  // move runs above everything printed so far, and the coarse map shows that
+  // without visiting the fine cells.
+  const coarseCols = Math.ceil(cols / COARSE_FACTOR);
+  const coarseRows = Math.ceil(rows / COARSE_FACTOR);
+  const coarse = new Float32Array(coarseCols * coarseRows).fill(-Infinity);
+  // A bead is "taller" only past this margin: the tip legitimately runs at the
+  // height of the bead it just laid, and slightly below it while squashing.
+  const tolerance = Math.max(options.layerHeightMm * 0.5, 1e-3);
+  let budget = SWEEP_BUDGET;
+  let truncated = false;
+  let previousHit = false;
+
+  // Stamps (or tests) a disc of radius `r` swept along the segment, over
+  // fine cells c0..c1 × r0..r1.
+  function sweepCells(
+    i: number,
+    r: number,
+    write: boolean,
+    c0: number,
+    c1: number,
+    r0: number,
+    r1: number,
+  ): { x: number; y: number; z: number } | null {
+    const o = i * 6;
+    const x0 = positions[o];
+    const y0 = positions[o + 1];
+    const z0 = positions[o + 2];
+    const z1 = positions[o + 5];
+    const dx = positions[o + 3] - x0;
+    const dy = positions[o + 4] - y0;
+    const lenSq = dx * dx + dy * dy;
+    const rr = (r + cell * 0.5) * (r + cell * 0.5);
+    const top = Math.max(z0, z1);
+    for (let cy = r0; cy <= r1; cy++) {
+      const py = minY + (cy + 0.5) * cell;
+      for (let cx = c0; cx <= c1; cx++) {
+        if (budget-- <= 0) {
+          truncated = true;
+          return null;
+        }
+        const px = minX + (cx + 0.5) * cell;
+        let t = lenSq > 0 ? ((px - x0) * dx + (py - y0) * dy) / lenSq : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const ex = x0 + dx * t - px;
+        const ey = y0 + dy * t - py;
+        if (ex * ex + ey * ey > rr) continue;
+        const k = cy * cols + cx;
+        if (write) {
+          if (top > height[k]) {
+            height[k] = top;
+            const ck = Math.floor(cy / COARSE_FACTOR) * coarseCols + Math.floor(cx / COARSE_FACTOR);
+            if (top > coarse[ck]) coarse[ck] = top;
+          }
+        } else {
+          const tipZ = z0 + (z1 - z0) * t;
+          if (height[k] > tipZ + tolerance) return { x: px, y: py, z: tipZ };
+        }
+      }
+    }
+    return null;
+  }
+
+  function cellRange(i: number, r: number): [number, number, number, number] {
+    const o = i * 6;
+    return [
+      Math.max(0, Math.floor((Math.min(positions[o], positions[o + 3]) - r - minX) / cell)),
+      Math.min(cols - 1, Math.floor((Math.max(positions[o], positions[o + 3]) + r - minX) / cell)),
+      Math.max(0, Math.floor((Math.min(positions[o + 1], positions[o + 4]) - r - minY) / cell)),
+      Math.min(rows - 1, Math.floor((Math.max(positions[o + 1], positions[o + 4]) + r - minY) / cell)),
+    ];
+  }
+
+  function sweep(i: number, r: number, write: boolean): { x: number; y: number; z: number } | null {
+    const [c0, c1, r0, r1] = cellRange(i, r);
+    if (write) return sweepCells(i, r, true, c0, c1, r0, r1);
+    // Test coarse blocks first; only blocks holding material taller than the
+    // lowest point of the move are looked at cell by cell.
+    const o = i * 6;
+    const lowTip = Math.min(positions[o + 2], positions[o + 5]) + tolerance;
+    for (let by = Math.floor(r0 / COARSE_FACTOR); by <= Math.floor(r1 / COARSE_FACTOR); by++) {
+      for (let bx = Math.floor(c0 / COARSE_FACTOR); bx <= Math.floor(c1 / COARSE_FACTOR); bx++) {
+        if (coarse[by * coarseCols + bx] <= lowTip) continue;
+        const hit = sweepCells(
+          i,
+          r,
+          false,
+          Math.max(c0, bx * COARSE_FACTOR),
+          Math.min(c1, bx * COARSE_FACTOR + COARSE_FACTOR - 1),
+          Math.max(r0, by * COARSE_FACTOR),
+          Math.min(r1, by * COARSE_FACTOR + COARSE_FACTOR - 1),
+        );
+        if (hit || truncated) return hit;
+      }
+    }
+    return null;
+  }
+
+  for (let i = 0; i < moveCount && !truncated; i++) {
+    const o = i * 6;
+    const moved = positions[o] !== positions[o + 3] || positions[o + 1] !== positions[o + 4] || positions[o + 2] !== positions[o + 5];
+    if (!moved) continue;
+    const hit = sweep(i, options.nozzleClearanceMm, false);
+    if (hit) {
+      // One marker per run of colliding moves; the count covers them all.
+      if (!previousHit) {
+        collector.add({
+          kind: 'nozzle-collision',
+          moveIndex: i,
+          layerIndex: layerIndex[i],
+          point: hit,
+          message: `Layer ${layerIndex[i] + 1}: ${extruding[i] ? 'printing' : 'travel'} at Z${hit.z.toFixed(2)} runs into material printed higher, at X${hit.x.toFixed(1)} Y${hit.y.toFixed(1)}`,
+        });
+      } else {
+        collector.count++;
+      }
+    }
+    previousHit = hit !== null;
+    if (extruding[i]) sweep(i, w / 2, true);
+  }
+
   return { group: collector.toGroup(), truncated };
+}
+
+/**
+ * The on-demand collision analysis: nozzle against taller printed material,
+ * travel moves dragging through the current layer, and beads crossing beads
+ * of the same layer. Kept out of the automatic checks because it is the
+ * expensive one on large files.
+ */
+export function analyzeCollisions(packed: PackedToolpath, options: CollisionOptions): CollisionReport {
+  const startedAt = Date.now();
+  const maxIssuesPerGroup = options.maxIssuesPerGroup ?? DEFAULT_MAX_ISSUES_PER_GROUP;
+  const endpointToleranceMm = options.endpointToleranceMm ?? Math.max(DEFAULT_ENDPOINT_TOLERANCE_MM, options.beadWidthMm / 2);
+
+  const rises: number[] = [];
+  for (let l = 1; l < packed.layerZ.length; l++) {
+    const rise = packed.layerZ[l] - packed.layerZ[l - 1];
+    if (rise > 1e-4) rises.push(rise);
+  }
+  rises.sort((a, b) => a - b);
+  const layerHeightMm = rises.length ? rises[Math.floor(rises.length / 2)] : options.beadWidthMm / 2;
+
+  const nozzle = checkNozzleCollisions(packed, {
+    beadWidthMm: options.beadWidthMm,
+    nozzleClearanceMm: options.nozzleClearanceMm,
+    maxIssuesPerGroup,
+    layerHeightMm,
+  });
+  const crossings = checkLayerCrossings(packed, { endpointToleranceMm, maxIssuesPerGroup });
+  const groups = [nozzle.group, ...crossings.groups].filter((g) => g.count > 0);
+
+  return {
+    groups,
+    totalIssues: groups.reduce((total, group) => total + group.count, 0),
+    truncated: nozzle.truncated || crossings.truncated,
+    durationMs: Date.now() - startedAt,
+    nozzleClearanceMm: options.nozzleClearanceMm,
+  };
 }
 
 /** Runs every check over a packed toolpath and returns one combined report. */
@@ -391,14 +548,12 @@ export function analyzeToolpath(packed: PackedToolpath, options: AnalysisOptions
 
   const summary = summarize(packed);
   const groups = checkVolume(packed, resolved);
-  const travel = checkTravelCollisions(packed, resolved);
-  if (travel.group.count > 0) groups.push(travel.group);
 
   return {
     summary,
     groups,
     totalIssues: groups.reduce((total, group) => total + group.count, 0),
-    truncated: travel.truncated,
+    truncated: false,
     durationMs: Date.now() - startedAt,
     volumeName: options.volume?.name,
   };

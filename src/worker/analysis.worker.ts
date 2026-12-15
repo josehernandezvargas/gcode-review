@@ -1,4 +1,4 @@
-import { analyzeToolpath } from '../analysis';
+import { analyzeCollisions, analyzeSupport, analyzeToolpath } from '../analysis';
 import type { AnalysisRequest, AnalysisResponse } from './protocol';
 
 // Same cast-through-unknown trick as parser.worker.ts: pulling in the
@@ -8,10 +8,20 @@ const ctx = self as unknown as {
   postMessage: (message: AnalysisResponse) => void;
 };
 
+function run(request: AnalysisRequest): AnalysisResponse {
+  switch (request.kind) {
+    case 'support':
+      return { type: 'done', report: analyzeSupport(request.packed, request.options) };
+    case 'collisions':
+      return { type: 'done', report: analyzeCollisions(request.packed, request.options) };
+    default:
+      return { type: 'done', report: analyzeToolpath(request.packed, request.options) };
+  }
+}
+
 ctx.onmessage = (event) => {
   try {
-    const { packed, options } = event.data;
-    ctx.postMessage({ type: 'done', report: analyzeToolpath(packed, options) });
+    ctx.postMessage(run(event.data));
   } catch (err) {
     ctx.postMessage({
       type: 'error',

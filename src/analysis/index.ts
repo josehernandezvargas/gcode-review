@@ -1,11 +1,28 @@
 export { packToolpath, extractVertices } from './pack';
 export type { PackedToolpath } from './pack';
-export { analyzeToolpath } from './collision';
+export { analyzeToolpath, analyzeCollisions } from './collision';
+export { analyzeSupport } from './support';
+export {
+  MATERIAL_PROFILES,
+  DEFAULT_PROFILE_ID,
+  PROFILE_NUMBER_FIELDS,
+  PROFILE_FIELD_LIMITS,
+  getMaterialProfile,
+  matchMaterialProfile,
+  applyProfileOverrides,
+} from './materials';
+export type { MaterialProfile, NumberRange, ProfileNumberField } from './materials';
+export { SupportClass } from './types';
 export type {
   AnalysisOptions,
   AnalysisReport,
   AnalysisSummary,
   BuildVolume,
+  CollisionOptions,
+  CollisionReport,
+  SupportOptions,
+  SupportReport,
+  SupportStats,
   Issue,
   IssueGroup,
   IssueKind,
