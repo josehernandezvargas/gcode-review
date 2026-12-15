@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Layer, Move } from '../parser';
-import { analyzeToolpath } from './collision';
+import { analyzeCollisions, analyzeToolpath } from './collision';
 import { extractVertices, packToolpath } from './pack';
 
 function move(
@@ -23,11 +23,15 @@ function pack(moves: Move[], z = 0.2) {
   return packToolpath(moves, singleLayer(moves, z));
 }
 
-function countOf(report: ReturnType<typeof analyzeToolpath>, kind: string): number {
+function collide(packed: ReturnType<typeof pack>) {
+  return analyzeCollisions(packed, { beadWidthMm: 0.4, nozzleClearanceMm: 1 });
+}
+
+function countOf(report: { groups: Array<{ kind: string; count: number }> }, kind: string): number {
   return report.groups.find((group) => group.kind === kind)?.count ?? 0;
 }
 
-describe('analyzeToolpath — travel collisions', () => {
+describe('analyzeCollisions — travel collisions', () => {
   // Two beads printed on the same layer, then a travel back across the first
   // one at the same Z: the nozzle would drag through it.
   const crossingMoves = [
@@ -38,7 +42,7 @@ describe('analyzeToolpath — travel collisions', () => {
   ];
 
   it('flags a travel that crosses a printed bead at layer height', () => {
-    const report = analyzeToolpath(pack(crossingMoves));
+    const report = collide(pack(crossingMoves));
     const group = report.groups.find((g) => g.kind === 'travel-collision');
 
     expect(group?.count).toBe(1);
@@ -51,7 +55,7 @@ describe('analyzeToolpath — travel collisions', () => {
     const hopped = crossingMoves.map((m, i) =>
       i === 3 ? move(10, 0, 0.6, -5, 5, 0.6, false) : m,
     );
-    expect(countOf(analyzeToolpath(pack(hopped)), 'travel-collision')).toBe(0);
+    expect(countOf(collide(pack(hopped)), 'travel-collision')).toBe(0);
   });
 
   it('does not flag a travel that merely starts where the last bead ended', () => {
@@ -59,7 +63,7 @@ describe('analyzeToolpath — travel collisions', () => {
       move(0, 5, 0.2, 10, 5, 0.2, true),
       move(10, 5, 0.2, 15, 0, 0.2, false),
     ];
-    expect(countOf(analyzeToolpath(pack(moves)), 'travel-collision')).toBe(0);
+    expect(countOf(collide(pack(moves)), 'travel-collision')).toBe(0);
   });
 
   it('ignores beads printed on the same layer only after the travel', () => {
@@ -69,7 +73,7 @@ describe('analyzeToolpath — travel collisions', () => {
       move(10, 0, 0.2, -5, 5, 0.2, false),
       move(0, 0, 0.2, 0, 10, 0.2, true),
     ];
-    expect(countOf(analyzeToolpath(pack(moves)), 'travel-collision')).toBe(0);
+    expect(countOf(collide(pack(moves)), 'travel-collision')).toBe(0);
   });
 
   it('finds crossings far from the origin, where the grid keys go negative', () => {
@@ -77,7 +81,61 @@ describe('analyzeToolpath — travel collisions', () => {
       move(-200, -200, 0.2, -200, -190, 0.2, true),
       move(-190, -195, 0.2, -210, -195, 0.2, false),
     ];
-    expect(countOf(analyzeToolpath(pack(moves)), 'travel-collision')).toBe(1);
+    expect(countOf(collide(pack(moves)), 'travel-collision')).toBe(1);
+  });
+});
+
+describe('analyzeCollisions — nozzle and crossings', () => {
+  // A 10-layer wall along X, then the nozzle comes back down to the first
+  // layer right beside it (one-at-a-time printing gone wrong).
+  function tallWallThen(after: Move): { moves: Move[]; layers: Layer[] } {
+    const moves: Move[] = [];
+    const layers: Layer[] = [];
+    for (let k = 1; k <= 10; k++) {
+      const z = 0.2 * k;
+      layers.push({ index: k - 1, z, startMove: moves.length, endMove: moves.length + 1 });
+      moves.push(move(0, 0, z, 10, 0, z, true));
+    }
+    layers.push({ index: 10, z: after.z0, startMove: moves.length, endMove: moves.length + 1 });
+    moves.push(after);
+    return { moves, layers };
+  }
+
+  it('flags the nozzle running into material printed taller than its tip', () => {
+    const { moves, layers } = tallWallThen(move(0, 0.8, 0.2, 10, 0.8, 0.2, true));
+    const report = analyzeCollisions(packToolpath(moves, layers), { beadWidthMm: 0.4, nozzleClearanceMm: 1 });
+    const group = report.groups.find((g) => g.kind === 'nozzle-collision');
+    expect(group?.count).toBe(1);
+    expect(group?.issues[0].moveIndex).toBe(10);
+  });
+
+  it('leaves a move clear of the clearance radius alone', () => {
+    const { moves, layers } = tallWallThen(move(0, 5, 0.2, 10, 5, 0.2, true));
+    const report = analyzeCollisions(packToolpath(moves, layers), { beadWidthMm: 0.4, nozzleClearanceMm: 1 });
+    expect(countOf(report, 'nozzle-collision')).toBe(0);
+  });
+
+  it('does not flag a normal stack of layers', () => {
+    const { moves, layers } = tallWallThen(move(0, 0, 2.2, 10, 0, 2.2, true));
+    const report = analyzeCollisions(packToolpath(moves, layers), { beadWidthMm: 0.4, nozzleClearanceMm: 1 });
+    expect(report.totalIssues).toBe(0);
+  });
+
+  it('flags a bead crossing an earlier bead of the same layer, not a path turning a corner', () => {
+    const crossing = [
+      move(0, 5, 0.2, 10, 5, 0.2, true),
+      move(10, 5, 0.2, 5, 0, 0.2, false),
+      move(5, 0, 0.2, 5, 10, 0.2, true),
+    ];
+    expect(countOf(collide(pack(crossing)), 'path-crossing')).toBe(1);
+
+    const square = [
+      move(0, 0, 0.2, 10, 0, 0.2, true),
+      move(10, 0, 0.2, 10, 10, 0.2, true),
+      move(10, 10, 0.2, 0, 10, 0.2, true),
+      move(0, 10, 0.2, 0, 0, 0.2, true),
+    ];
+    expect(countOf(collide(pack(square)), 'path-crossing')).toBe(0);
   });
 });
 

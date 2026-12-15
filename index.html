@@ -154,6 +154,20 @@
             </header>
             <div id="analysis-results"></div>
           </section>
+          <section class="panel">
+            <header class="panel-header">
+              <h2 title="Overhangs, bridges and unsupported beads, from the beads themselves">Overhangs &amp; support</h2>
+              <select id="support-profile-quick" aria-label="Material for the support analysis" title="Material (limits in Settings → Print analysis)"></select>
+            </header>
+            <div id="support-results"></div>
+          </section>
+          <section class="panel">
+            <header class="panel-header">
+              <h2>Collisions</h2>
+              <button id="collision-run" type="button" title="Run the collision check (on demand: slower on large files)">Check</button>
+            </header>
+            <div id="collision-results"></div>
+          </section>
         </aside>
         <div id="controls">
           <button id="play-pause" aria-pressed="false" title="Play / pause (Space)">Play</button>
@@ -188,6 +202,7 @@
               <option value="layer">Layer</option>
               <option value="height">Height (Z)</option>
               <option value="tool">Extruder (T0, T1 …)</option>
+              <option value="support" title="Overhangs, bridges and unsupported beads for the material in Settings → Print analysis">Support (overhangs)</option>
             </select>
           </label>
           <button id="inspector-toggle" type="button" aria-pressed="false" aria-controls="inspector" title="Show the G-code line by line (I)">Inspector</button>
@@ -255,6 +270,44 @@
               <span id="panel-opacity-label" class="range-value">80%</span>
             </label>
             <button id="appearance-reset" type="button">Reset</button>
+          </fieldset>
+          <fieldset id="material-settings" class="settings-group">
+            <legend title="Limits the overhang, bridge and collision analysis checks against. Guideline values; edit them for your material and machine.">
+              Print analysis (material limits)
+            </legend>
+            <label>
+              Material
+              <select id="material-profile"></select>
+            </label>
+            <label title="Steepest overhang without support, from vertical (45° = each layer may step out one layer height)">
+              Max overhang
+              <input id="profile-maxOverhangDeg" type="number" step="1" /> °
+            </label>
+            <label title="Longest straight span over a gap, anchored at both ends">
+              Max bridge
+              <input id="profile-maxBridgeMm" type="number" step="1" /> mm
+            </label>
+            <label title="Longest bead hanging in the air with a loose end">
+              Max unsupported
+              <input id="profile-maxUnsupportedMm" type="number" step="0.5" /> mm
+            </label>
+            <label title="Radius around the nozzle tip that must stay clear of taller printed material (collision check)">
+              Nozzle clearance
+              <input id="profile-nozzleClearanceMm" type="number" step="0.5" /> mm
+            </label>
+            <label title="Layer height above this share of the bead width is flagged">
+              Max layer / width
+              <input id="profile-maxLayerToWidth" type="number" step="0.05" />
+            </label>
+            <label title="Bead widths this material is normally printed at">
+              Bead width
+              <input id="profile-bead-min" type="number" step="0.1" min="0.01" aria-label="Minimum bead width" />–<input id="profile-bead-max" type="number" step="0.1" min="0.01" aria-label="Maximum bead width" /> mm
+            </label>
+            <label title="Layer heights this material is normally printed at">
+              Layer height
+              <input id="profile-layer-min" type="number" step="0.05" min="0.01" aria-label="Minimum layer height" />–<input id="profile-layer-max" type="number" step="0.05" min="0.01" aria-label="Maximum layer height" /> mm
+            </label>
+            <button id="material-reset" type="button" title="Put this material's limits back to the guideline values">Reset to guideline</button>
           </fieldset>
           <label>
             Bead width

@@ -8,7 +8,7 @@ default.
 
 | Setting | Options | Default |
 |---|---|---|
-| Color by (controls bar) | Material, Feature type, Speed, Layer, Height (Z), Extruder (T0, T1 …) | Material |
+| Color by (controls bar) | Material, Feature type, Speed, Layer, Height (Z), Extruder (T0, T1 …), Support (overhangs — see `docs/print-analysis.md`) | Material |
 | Render mode | Tubes shaded, Tubes flat colour (unlit), Wireframe, X-ray (see-through tubes, to look at inner walls and infill), Lines | Tubes shaded |
 | Material | Filament/material presets (PLA, PETG, ABS, TPU, silk, wood, clay, concrete, bio-ink …) or a custom colour. This is the extrusion colour when Color by is *Material*; travel stays blue. Picking a colour by hand switches to *Custom colour* | PLA orange |
 | Background | Theme (flat, follows light/dark), Gradient (per theme), Solid colour (colour picker) | Theme |

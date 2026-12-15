@@ -7,8 +7,10 @@ export type { PlaybackElements, PlaybackController, PlaybackPosition, PlaybackTi
 export { EXAMPLE_FILES, loadExampleFile } from './examples';
 export type { ExampleFile } from './examples';
 export { renderMeasurePanel } from './measure';
-export { renderAnalysisPanel } from './analysis';
-export type { AnalysisStatus } from './analysis';
+export { renderAnalysisPanel, renderSupportPanel, renderCollisionPanel } from './analysis';
+export type { AnalysisStatus, SupportStatus, CollisionStatus } from './analysis';
+export { initMaterialSettings } from './material-settings';
+export type { MaterialSettingsController, MaterialSettingsElements } from './material-settings';
 export { initThemeToggle, resolveInitialTheme } from './theme';
 export type { ThemeController } from './theme';
 export { initInspector } from './inspector';

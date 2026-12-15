@@ -26,7 +26,14 @@ export { createBoundingBoxHelper, createIssueMarkers } from './annotations';
 export type { Annotation } from './annotations';
 export { createMeasureTool } from './measure';
 export type { MeasureTool, MeasureState, MeasureResult } from './measure';
-export { SCENE_THEMES, MATERIAL_PRESETS, DEFAULT_MATERIAL_ID, DEFAULT_SOLID_BACKGROUND } from './colors';
+export {
+  SCENE_THEMES,
+  MATERIAL_PRESETS,
+  DEFAULT_MATERIAL_ID,
+  DEFAULT_SOLID_BACKGROUND,
+  ISSUE_COLORS,
+  SUPPORT_CLASS_COLORS,
+} from './colors';
 export { setLabelSizing } from './labels';
 export type { LabelSizing } from './labels';
 export type { Theme, SceneTheme } from './colors';

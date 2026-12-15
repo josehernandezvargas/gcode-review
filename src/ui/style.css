@@ -712,6 +712,66 @@ select:focus-visible,
   border-color: var(--border-strong);
 }
 
+.issue-swatch {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.35rem;
+  border-radius: 50%;
+  vertical-align: baseline;
+  background: var(--issue-color, var(--text-subtle));
+}
+
+/* Matches ISSUE_COLORS in src/render/colors.ts (the 3D markers). */
+.issue-swatch[data-kind='out-of-volume'] { --issue-color: #ff3b30; }
+.issue-swatch[data-kind='below-plate'] { --issue-color: #ff9500; }
+.issue-swatch[data-kind='travel-collision'] { --issue-color: #ff00aa; }
+.issue-swatch[data-kind='steep-overhang'] { --issue-color: #ff7a1a; }
+.issue-swatch[data-kind='long-bridge'] { --issue-color: #d63fd0; }
+.issue-swatch[data-kind='unsupported'] { --issue-color: #ff2d2d; }
+.issue-swatch[data-kind='nozzle-collision'] { --issue-color: #9b5cff; }
+.issue-swatch[data-kind='path-crossing'] { --issue-color: #00c2a8; }
+
+.support-legend {
+  list-style: none;
+  margin: 0.25rem 0 0.4rem;
+  padding: 0;
+  font-size: 0.72rem;
+}
+
+.support-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.15rem;
+}
+
+.legend-swatch {
+  width: 0.9rem;
+  height: 0.55rem;
+  border-radius: 2px;
+  flex: none;
+}
+
+.legend-value {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+#support-profile-quick {
+  font-size: 0.72rem;
+  max-width: 7.5rem;
+}
+
+#material-settings input[type='number'] {
+  width: 4.5rem;
+}
+
+#material-settings input.edited {
+  border-color: var(--accent);
+}
+
 .issue-more {
   font-size: 0.72rem;
   color: var(--text-subtle);

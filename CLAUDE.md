@@ -42,7 +42,8 @@ building it — it belongs in a separate backend project.
 - `src/parser/` — G-code parsing only. Pure functions. No DOM, no Three.js
   imports here.
 - `src/analysis/` — checks over an already-parsed toolpath (build volume,
-  travel/nozzle collisions) plus the packed typed-array form they run on.
+  overhang/bridge support per material, on-demand nozzle collisions) plus
+  the packed typed-array form they run on. See `docs/print-analysis.md`.
   Pure functions, same rules as `src/parser/`. See `src/analysis/README.md`.
 - `src/render/` — Three.js scene, geometry, camera. No parsing logic.
 - `src/ui/` — DOM controls: drop zone, sidebar, scrubber, playback,
