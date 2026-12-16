@@ -339,6 +339,7 @@ const playback = initPlayback(
     modePointsRadio,
   },
   (position: PlaybackPosition) => {
+    viewerScene.invalidate();
     if (currentToolpath) {
       currentToolpath.setProgress(position.moveIndex, position.fraction);
       // The tool marker belongs to point/time stepping and to Play; whole-layer scrubbing doesn't need it.
@@ -1018,6 +1019,7 @@ function runSupportAnalysis(): void {
       pendingSupport = null;
       supportReport = report;
       currentToolpath?.setSupportClasses(report.classes);
+      viewerScene.invalidate();
       const status: SupportStatus = { state: 'ready', report };
       renderSupportPanel(supportResults, status, supportClassCss);
       refreshIssueMarkers();
@@ -1087,12 +1089,17 @@ function outOfBoundsWarning(bounds: Bounds, machine: MachineProfile | undefined)
   return undefined;
 }
 
+/** Bumped per opened file, so a slow parse of an earlier file can't land on top of a later one. */
+let loadSeq = 0;
+
 async function loadFile(file: File): Promise<void> {
   // eslint-disable-next-line no-alert
   if (lineEditor.isDirty() && !confirm('You have unsaved edits. Open the new file and discard them?')) return;
+  const seq = ++loadSeq;
   // The worker parses; the inspector needs the raw lines on this side. Both
   // split on the same pattern, so Move.line indexes these lines directly.
   const [result, text] = await Promise.all([parseGCodeFile(file), file.text()]);
+  if (seq !== loadSeq) return;
   if (reparseTimer) clearTimeout(reparseTimer);
   reparseSeq++; // drop any re-parse of the previous file still in flight
   lineEditor.setBusy(false);
@@ -1203,6 +1210,13 @@ function showParsedResult(result: ParseResult, fresh: boolean): void {
     updateCurrentLineVisuals(editedLine);
   }
   inspector.refreshDetail();
+}
+
+// The scene only redraws when asked (see ViewerScene.render). Anything the
+// user does may change the picture, so every input asks for a frame;
+// worker results and playback ask for theirs where they land.
+for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup', 'input', 'change', 'click']) {
+  window.addEventListener(type, () => viewerScene.invalidate(), { capture: true, passive: true });
 }
 
 function animate(): void {

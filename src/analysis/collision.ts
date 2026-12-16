@@ -1,5 +1,5 @@
 import type { PackedToolpath } from './pack';
-import { IssueCollector, cellKey, intersectSegments, walkCells, type Crossing } from './grid';
+import { IssueCollector, cellKey, intersectSegments, walkCells, type Crossing, type IssueMerge } from './grid';
 import type {
   AnalysisOptions,
   AnalysisReport,
@@ -171,18 +171,20 @@ function isOutside(x: number, y: number, z: number, volume: NonNullable<Analysis
  */
 function checkLayerCrossings(
   packed: PackedToolpath,
-  options: { endpointToleranceMm: number; maxIssuesPerGroup: number },
+  options: { endpointToleranceMm: number; maxIssuesPerGroup: number; merge: IssueMerge },
 ): { groups: IssueGroup[]; truncated: boolean } {
   const { positions, extruding, layerStart, layerEnd, layerZ } = packed;
   const travelCollector = new IssueCollector(
     'travel-collision',
     'Travel crosses printed material (no Z-hop)',
     options.maxIssuesPerGroup,
+    options.merge,
   );
   const crossingCollector = new IssueCollector(
     'path-crossing',
     'Bead crosses a bead of the same layer',
     options.maxIssuesPerGroup,
+    options.merge,
   );
 
   const grid = new Map<number, number[]>();
@@ -342,13 +344,20 @@ const SWEEP_BUDGET = 400_000_000;
  */
 function checkNozzleCollisions(
   packed: PackedToolpath,
-  options: { beadWidthMm: number; nozzleClearanceMm: number; maxIssuesPerGroup: number; layerHeightMm: number },
+  options: {
+    beadWidthMm: number;
+    nozzleClearanceMm: number;
+    maxIssuesPerGroup: number;
+    layerHeightMm: number;
+    merge: IssueMerge;
+  },
 ): { group: IssueGroup; truncated: boolean } {
   const { moveCount, positions, extruding, layerIndex } = packed;
   const collector = new IssueCollector(
     'nozzle-collision',
     'Nozzle hits taller printed material',
     options.maxIssuesPerGroup,
+    options.merge,
   );
   const w = Math.max(options.beadWidthMm, 1e-3);
   const reach = options.nozzleClearanceMm + w / 2;
@@ -387,7 +396,6 @@ function checkNozzleCollisions(
   const tolerance = Math.max(options.layerHeightMm * 0.5, 1e-3);
   let budget = SWEEP_BUDGET;
   let truncated = false;
-  let previousHit = false;
 
   // Stamps (or tests) a disc of radius `r` swept along the segment, over
   // fine cells c0..c1 × r0..r1.
@@ -480,20 +488,16 @@ function checkNozzleCollisions(
     if (!moved) continue;
     const hit = sweep(i, options.nozzleClearanceMm, false);
     if (hit) {
-      // One marker per run of colliding moves; the count covers them all.
-      if (!previousHit) {
-        collector.add({
-          kind: 'nozzle-collision',
-          moveIndex: i,
-          layerIndex: layerIndex[i],
-          point: hit,
-          message: `Layer ${layerIndex[i] + 1}: ${extruding[i] ? 'printing' : 'travel'} at Z${hit.z.toFixed(2)} runs into material printed higher, at X${hit.x.toFixed(1)} Y${hit.y.toFixed(1)}`,
-        });
-      } else {
-        collector.count++;
-      }
+      // Consecutive colliding moves, and the same spot hit layer after
+      // layer, fold into one area in the collector.
+      collector.add({
+        kind: 'nozzle-collision',
+        moveIndex: i,
+        layerIndex: layerIndex[i],
+        point: hit,
+        message: `Layer ${layerIndex[i] + 1}: ${extruding[i] ? 'printing' : 'travel'} at Z${hit.z.toFixed(2)} runs into material printed higher, at X${hit.x.toFixed(1)} Y${hit.y.toFixed(1)}`,
+      });
     }
-    previousHit = hit !== null;
     if (extruding[i]) sweep(i, w / 2, true);
   }
 
@@ -519,13 +523,17 @@ export function analyzeCollisions(packed: PackedToolpath, options: CollisionOpti
   rises.sort((a, b) => a - b);
   const layerHeightMm = rises.length ? rises[Math.floor(rises.length / 2)] : options.beadWidthMm / 2;
 
+  // Reports are per problem area, not per move: hits this close together
+  // (in XY, and on neighbouring layers) are one area.
+  const merge: IssueMerge = { radiusMm: Math.max(3 * options.beadWidthMm, options.nozzleClearanceMm), layerGap: 1 };
   const nozzle = checkNozzleCollisions(packed, {
+    merge,
     beadWidthMm: options.beadWidthMm,
     nozzleClearanceMm: options.nozzleClearanceMm,
     maxIssuesPerGroup,
     layerHeightMm,
   });
-  const crossings = checkLayerCrossings(packed, { endpointToleranceMm, maxIssuesPerGroup });
+  const crossings = checkLayerCrossings(packed, { endpointToleranceMm, maxIssuesPerGroup, merge });
   const groups = [nozzle.group, ...crossings.groups].filter((g) => g.count > 0);
 
   return {

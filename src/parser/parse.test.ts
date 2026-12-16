@@ -147,6 +147,33 @@ describe('parseGCode', () => {
     expect(result.metadata.bedTempC).toBeUndefined();
   });
 
+  it('keeps Z-hops inside their layer when falling back to Z-height layers', () => {
+    const gcode = [
+      'G1 Z0.2',
+      'G1 X10 E1',
+      'G1 Z0.6', // hop
+      'G1 X0 Y5',
+      'G1 Z0.2', // back down, same layer
+      'G1 X10 E2',
+      'G1 Z0.4', // next layer
+      'G1 X0 E3',
+    ].join('\n');
+    const { layers, moves } = parseGCode(gcode);
+    expect(layers.map((l) => Number(l.z.toFixed(2)))).toEqual([0.2, 0.4]);
+    // The travel up to the next layer belongs to it.
+    expect(layers[1].startMove).toBe(moves.findIndex((m) => m.z1 === 0.4 && !m.extruding));
+    expect(layers[0].startMove).toBe(0);
+    expect(layers[1].endMove).toBe(moves.length);
+  });
+
+  it('treats a bare G92 as setting every axis to zero', () => {
+    const { moves } = parseGCode(['G1 X10 Y10 Z1 E5', 'G92', 'G1 X1 E1'].join('\n'));
+    const last = moves[moves.length - 1];
+    expect(last.x0).toBe(0);
+    expect(last.x1).toBe(1);
+    expect(last.extruding).toBe(true);
+  });
+
   it('tracks extrusion vs travel moves correctly', () => {
     const result = parseGCode(loadFixture('no_comments.gcode'));
 

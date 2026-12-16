@@ -53,7 +53,8 @@ export function renderSidebar(
     rows.push(row('Print time', formatDuration(metadata.printTimeSeconds)));
   }
   if (options.estimatedSeconds !== undefined) {
-    const note = options.movesUsingDefaultFeed ? ` (${options.movesUsingDefaultFeed} moves at default feed)` : '';
+    const n = options.movesUsingDefaultFeed ?? 0;
+    const note = n ? ` (${n.toLocaleString()} ${n === 1 ? 'move' : 'moves'} at default feed)` : '';
     rows.push(row('Est. time (viewer)', `${formatDuration(options.estimatedSeconds)}${note}`));
   }
   if (metadata.filamentUsedMm !== undefined) {
