@@ -26,7 +26,16 @@ measurement tool, so there is one copy of the geometry on the main thread.
 |---|---|
 | `out-of-volume` | A move endpoint outside the selected machine's build volume. Skipped entirely when "Fit to model" is selected — there is no volume to be outside of. |
 | `below-plate` | A move with Z below 0, whatever the machine. |
-| `travel-collision` | A travel that stays at or below the height of material already deposited **on the same layer** and crosses one of those beads — the nozzle would drag through it. |
+| `travel-collision` | *(on demand)* A travel that stays at or below the height of material already deposited **on the same layer** and crosses one of those beads — the nozzle would drag through it. |
+| `path-crossing` | *(on demand)* A bead crossing a bead laid earlier on the same layer. |
+| `nozzle-collision` | *(on demand)* The nozzle (tip plus clearance radius) passing below material printed earlier, on any layer. |
+| `steep-overhang`, `long-bridge`, `unsupported` | From the support analysis, `support.ts`. |
+
+Three worker jobs: `checks` (build volume, below plate — every load),
+`support` (overhangs and bridges for the chosen material — on load and when
+the material or bead width changes) and `collisions` (the three collision
+kinds above — only when the user presses Check). User-facing description:
+`docs/print-analysis.md`.
 
 The travel check indexes each layer's beads into a 4mm XY grid as they are
 deposited, so a travel only tests against segments printed before it, in the
@@ -44,8 +53,8 @@ error.
 
 These checks see the toolpath and an axis-aligned build volume. They do not
 model the gantry, carriage, part-cooling ducts, bed clips or anything else
-physical that the G-code does not describe, and they do not check collisions
-against *previous* layers (only the layer being printed). Treat the results
+physical that the G-code does not describe, and the nozzle-collision check models the
+nozzle as a cylinder of the material's clearance radius, not its real shape. Treat the results
 as advisory.
 
 Two budgets bound the work on pathological files: `PAIR_TEST_BUDGET` caps

@@ -118,7 +118,34 @@ export const ISSUE_COLORS = {
   'out-of-volume': 0xff3b30,
   'below-plate': 0xff9500,
   'travel-collision': 0xff00aa,
+  'steep-overhang': 0xff7a1a,
+  'long-bridge': 0xd63fd0,
+  unsupported: 0xff2d2d,
+  'nozzle-collision': 0x9b5cff,
+  'path-crossing': 0x00c2a8,
 } as const;
+
+/**
+ * "Color by: Support" — one colour per support class (src/analysis
+ * SupportClass, by index): green is fine, yellow near the limit, orange past
+ * the overhang limit, red in the air; cyan is a bridge within the material's
+ * span, magenta one that is too long. Grey until the analysis has run.
+ */
+export const SUPPORT_CLASS_COLORS = [
+  0x8a8f96, // None / not analysed
+  0x3fbf6f, // Ok
+  0xf2c230, // Near the limit
+  0x35c4e0, // Bridge within limit
+  0xff7a1a, // Steep overhang
+  0xd63fd0, // Bridge too long
+  0xff2d2d, // Unsupported
+].map((hex) => new THREE.Color(hex));
+/** Travel moves in the Support colour mode: faint, so problems stand out. */
+export const SUPPORT_TRAVEL_COLOR = new THREE.Color(0x5a6470);
+
+export function supportClassToColor(cls: number | undefined, out = new THREE.Color()): THREE.Color {
+  return out.copy(SUPPORT_CLASS_COLORS[cls ?? 0] ?? SUPPORT_CLASS_COLORS[0]);
+}
 
 /** Measurement tool's per-axis breakdown: ΔX, ΔY, ΔZ segments. */
 export const MEASURE_AXIS_COLORS = {

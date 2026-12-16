@@ -8,14 +8,20 @@ import {
   heightToColor,
   layerToColor,
   speedToColor,
+  supportClassToColor,
+  SUPPORT_TRAVEL_COLOR,
   toolToColor,
 } from './colors';
 import { DESKTOP_PROFILE, type ScaleProfile } from './scale';
 import { createTubeMesh, type TubeMesh, type TubeStyle } from './tubes';
 
-/** `move-type` paints extrusion in the material colour and travel blue. */
-export type ColorMode = 'move-type' | 'feature' | 'speed' | 'layer' | 'height' | 'tool';
-export const COLOR_MODES: readonly ColorMode[] = ['move-type', 'feature', 'speed', 'layer', 'height', 'tool'];
+/**
+ * `move-type` paints extrusion in the material colour and travel blue.
+ * `support` paints each bead by the support analysis (overhangs, bridges,
+ * unsupported runs) — see setSupportClasses.
+ */
+export type ColorMode = 'move-type' | 'feature' | 'speed' | 'layer' | 'height' | 'tool' | 'support';
+export const COLOR_MODES: readonly ColorMode[] = ['move-type', 'feature', 'speed', 'layer', 'height', 'tool', 'support'];
 /** `tubes` is the lit, solid bead; `flat`, `wireframe` and `xray` are tube variants; `lines` is 1px lines. */
 export type RenderMode = 'tubes' | 'flat' | 'wireframe' | 'xray' | 'lines';
 export const RENDER_MODES: readonly RenderMode[] = ['tubes', 'flat', 'wireframe', 'xray', 'lines'];
@@ -69,6 +75,12 @@ export interface Toolpath {
   setPointMarkerVisible(visible: boolean): void;
   /** Tool marker diameter as a fraction of the bead width (1 = as wide as the bead). */
   setPointMarkerSize(fraction: number): void;
+  /**
+   * Per-move support classes (indexed like the parsed moves) for the
+   * `support` colour mode; null until the analysis has run, which paints
+   * everything neutral grey.
+   */
+  setSupportClasses(classes: Uint8Array | null): void;
   /** Number of leading moves currently revealed by the scrubber. */
   getVisibleMoveCount(): number;
   dispose(): void;
@@ -83,6 +95,11 @@ interface ColorContext {
   maxZ: number;
   /** Layer index of each move, parallel to the move subset being colored. */
   layerIndexFor: number[];
+  /** Index into the full move list of each move, parallel to the subset. */
+  moveIndexFor: number[];
+  /** Whether the subset is travel (the support mode greys it out). */
+  travel: boolean;
+  support: { classes: Uint8Array | null };
 }
 
 function resolveMoveColor(
@@ -104,6 +121,9 @@ function resolveMoveColor(
       return heightToColor((move.z0 + move.z1) / 2, ctx.minZ, ctx.maxZ, out);
     case 'tool':
       return toolToColor(move.tool, out);
+    case 'support':
+      if (ctx.travel) return out.copy(SUPPORT_TRAVEL_COLOR);
+      return supportClassToColor(ctx.support.classes?.[ctx.moveIndexFor[index]], out);
     default:
       return out.copy(fallback);
   }
@@ -225,6 +245,8 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   const travelMoves: Move[] = [];
   const extrudeLayerIndex: number[] = [];
   const travelLayerIndex: number[] = [];
+  const extrudeMoveIndex: number[] = [];
+  const travelMoveIndex: number[] = [];
   let minFeedrate = Infinity;
   let maxFeedrate = -Infinity;
   let minZ = Infinity;
@@ -237,9 +259,11 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     if (move.extruding) {
       extrudeMoves.push(move);
       extrudeLayerIndex.push(layerCursor);
+      extrudeMoveIndex.push(i);
     } else {
       travelMoves.push(move);
       travelLayerIndex.push(layerCursor);
+      travelMoveIndex.push(i);
     }
     if (move.extruding) {
       minZ = Math.min(minZ, move.z0, move.z1);
@@ -261,8 +285,21 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   }
 
   const ranges = { minFeedrate, maxFeedrate, minZ, maxZ, totalLayers: layers.length };
-  const extrudeCtx: ColorContext = { ...ranges, layerIndexFor: extrudeLayerIndex };
-  const travelCtx: ColorContext = { ...ranges, layerIndexFor: travelLayerIndex };
+  const support: ColorContext['support'] = { classes: null };
+  const extrudeCtx: ColorContext = {
+    ...ranges,
+    layerIndexFor: extrudeLayerIndex,
+    moveIndexFor: extrudeMoveIndex,
+    travel: false,
+    support,
+  };
+  const travelCtx: ColorContext = {
+    ...ranges,
+    layerIndexFor: travelLayerIndex,
+    moveIndexFor: travelMoveIndex,
+    travel: true,
+    support,
+  };
   const materialColor = EXTRUSION_COLOR.clone();
   let colorMode: ColorMode = 'move-type';
   let markerFraction = 0.6;
@@ -462,6 +499,11 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     if (partialIndex >= 0) setProgress(partialIndex, partialFraction);
   }
 
+  function setSupportClasses(classes: Uint8Array | null): void {
+    support.classes = classes && classes.length === moves.length ? classes : null;
+    if (colorMode === 'support') setColorMode(colorMode);
+  }
+
   function setMaterialColor(color: string): void {
     const next = new THREE.Color(color);
     if (next.equals(materialColor)) return;
@@ -530,6 +572,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     setShowTravel,
     setColorMode,
     setMaterialColor,
+    setSupportClasses,
     setRenderMode,
     setExtrusionWidth,
     setLayerHeight,

@@ -1,4 +1,4 @@
-import { analyzeToolpathAsync, parseGCodeFile } from './worker/client';
+import { analyzeToolpathAsync, parseGCodeFile, runAnalysisJob } from './worker/client';
 import {
   createViewerScene,
   buildToolpath,
@@ -19,6 +19,7 @@ import {
   createCurrentMoveHighlight,
   SCENE_THEMES,
   MATERIAL_PRESETS,
+  SUPPORT_CLASS_COLORS,
   DEFAULT_SOLID_BACKGROUND,
   COLOR_MODES,
   RENDER_MODES,
@@ -39,6 +40,9 @@ import {
   initPlayback,
   renderMeasurePanel,
   renderAnalysisPanel,
+  renderSupportPanel,
+  renderCollisionPanel,
+  initMaterialSettings,
   EXAMPLE_FILES,
   loadExampleFile,
   initThemeToggle,
@@ -51,6 +55,8 @@ import {
   initAppearanceSettings,
   type AppearanceSettings,
   type AnalysisStatus,
+  type SupportStatus,
+  type CollisionStatus,
   type LineContext,
   type PlaybackPosition,
   type PlaybackTimeline,
@@ -62,6 +68,11 @@ import {
   locateTime,
   moveEndTime,
   type AnalysisReport,
+  type CollisionReport,
+  type SupportReport,
+  MATERIAL_PROFILES,
+  PROFILE_NUMBER_FIELDS,
+  matchMaterialProfile,
   type MotionSettings,
   type MotionTimeline,
   type PackedToolpath,
@@ -117,6 +128,10 @@ const measureClear = document.getElementById('measure-clear') as HTMLButtonEleme
 const measureReadout = document.getElementById('measure-readout') as HTMLElement;
 const analysisRunButton = document.getElementById('analysis-run') as HTMLButtonElement;
 const analysisResults = document.getElementById('analysis-results') as HTMLElement;
+const supportResults = document.getElementById('support-results') as HTMLElement;
+const supportProfileQuick = document.getElementById('support-profile-quick') as HTMLSelectElement;
+const collisionRunButton = document.getElementById('collision-run') as HTMLButtonElement;
+const collisionResults = document.getElementById('collision-results') as HTMLElement;
 const inspectorPanel = document.getElementById('inspector') as HTMLElement;
 const inspectorToggle = document.getElementById('inspector-toggle') as HTMLButtonElement;
 const inspectorClose = document.getElementById('inspector-close') as HTMLButtonElement;
@@ -172,6 +187,12 @@ let boundingBox: Annotation | null = null;
 let issueMarkers: Annotation | null = null;
 let currentReport: AnalysisReport | null = null;
 let pendingAnalysis: { cancel(): void } | null = null;
+let supportReport: SupportReport | null = null;
+let pendingSupport: { cancel(): void } | null = null;
+let collisionReport: CollisionReport | null = null;
+let pendingCollision: { cancel(): void } | null = null;
+/** CSS colours of the support classes, for the panel legend (same as the 3D colours). */
+const supportClassCss = SUPPORT_CLASS_COLORS.map((c) => `#${c.getHexString()}`);
 /** Estimated move timing for the loaded file, from the motion settings. */
 let currentTimeline: MotionTimeline | null = null;
 
@@ -186,6 +207,8 @@ renderMeasurePanel(measureReadout, measureTool.getState());
 const currentMoveHighlight = createCurrentMoveHighlight(initialTheme);
 viewerScene.scene.add(currentMoveHighlight.object);
 renderAnalysisPanel(analysisResults, { state: 'idle' });
+renderSupportPanel(supportResults, { state: 'idle' }, supportClassCss);
+renderCollisionPanel(collisionResults, { state: 'idle' });
 
 // Light/dark switch: the page repaints through CSS tokens; the 3D scene and
 // its overlays have to be told. Every `.theme-toggle` button (start screen
@@ -231,10 +254,48 @@ let appearance: AppearanceSettings = initAppearanceSettings(
   },
   appearanceLists,
   (settings) => {
+    const materialChanged = settings.materialId !== appearance.materialId;
     appearance = settings;
     applyAppearance();
+    // Picking "Clay / terracotta" as the colour also means clay limits for the
+    // support analysis; a preset with no matching profile (PETG …) leaves it.
+    if (materialChanged) {
+      const preset = MATERIAL_PRESETS.find((m) => m.id === settings.materialId);
+      const profile = matchMaterialProfile(preset?.name);
+      if (profile) materialSettings.setProfileId(profile.id);
+    }
   },
 );
+
+// ---- Print analysis: material limits for the support and collision checks ----
+
+for (const profile of MATERIAL_PROFILES) {
+  const option = document.createElement('option');
+  option.value = profile.id;
+  option.textContent = profile.name;
+  supportProfileQuick.appendChild(option);
+}
+
+const materialSettings = initMaterialSettings(
+  {
+    profile: document.getElementById('material-profile') as HTMLSelectElement,
+    fields: Object.fromEntries(
+      PROFILE_NUMBER_FIELDS.map((field) => [field, document.getElementById(`profile-${field}`) as HTMLInputElement]),
+    ) as Record<(typeof PROFILE_NUMBER_FIELDS)[number], HTMLInputElement>,
+    beadMin: document.getElementById('profile-bead-min') as HTMLInputElement,
+    beadMax: document.getElementById('profile-bead-max') as HTMLInputElement,
+    layerMin: document.getElementById('profile-layer-min') as HTMLInputElement,
+    layerMax: document.getElementById('profile-layer-max') as HTMLInputElement,
+    reset: document.getElementById('material-reset') as HTMLButtonElement,
+  },
+  (profile) => {
+    supportProfileQuick.value = profile.id;
+    runSupportAnalysis();
+    resetCollisions();
+  },
+);
+supportProfileQuick.value = materialSettings.getProfile().id;
+supportProfileQuick.addEventListener('change', () => materialSettings.setProfileId(supportProfileQuick.value));
 
 /** Current-line highlight radius in mm: a share of the bead width, so it reads at any print scale. */
 function highlightRadius(): number {
@@ -420,6 +481,11 @@ extrusionWidthSlider.addEventListener('input', () => {
   currentToolpath?.setExtrusionWidth(width);
   currentMoveHighlight.setRadius(highlightRadius());
 });
+// The support analysis treats beads as this wide: re-run once the slider is let go.
+extrusionWidthSlider.addEventListener('change', () => {
+  runSupportAnalysis();
+  resetCollisions();
+});
 
 layerHeightSlider.addEventListener('input', () => {
   const height = Number(layerHeightSlider.value);
@@ -480,13 +546,23 @@ canvas.addEventListener('pointerup', (event) => {
 });
 
 analysisRunButton.addEventListener('click', () => runAnalysis());
+collisionRunButton.addEventListener('click', () => runCollisionAnalysis());
 
-analysisResults.addEventListener('click', (event) => {
-  const target = (event.target as HTMLElement).closest('.issue-row');
+function onResultsClick(event: Event): void {
+  const element = event.target as HTMLElement;
+  if (element.closest('[data-action="color-by-support"]')) {
+    colorModeSelect.value = 'support';
+    colorModeSelect.dispatchEvent(new Event('change'));
+    return;
+  }
+  const target = element.closest('.issue-row');
   if (!(target instanceof HTMLElement)) return;
   const layer = Number(target.dataset.layer);
   if (Number.isFinite(layer)) playback.showLayer(layer);
-});
+}
+for (const results of [analysisResults, supportResults, collisionResults]) {
+  results.addEventListener('click', onResultsClick);
+}
 
 window.addEventListener('resize', () => viewerScene.resize());
 // Opening, closing or dragging the width of the inspector resizes the canvas
@@ -880,8 +956,13 @@ function refreshIssueMarkers(): void {
     issueMarkers.dispose();
     issueMarkers = null;
   }
-  if (!toggleIssueMarkers.checked || !currentReport) return;
-  issueMarkers = createIssueMarkers(currentReport.groups, sceneSize());
+  const groups = [
+    ...(currentReport?.groups ?? []),
+    ...(supportReport?.groups ?? []),
+    ...(collisionReport?.groups ?? []),
+  ];
+  if (!toggleIssueMarkers.checked || groups.length === 0) return;
+  issueMarkers = createIssueMarkers(groups, sceneSize());
   viewerScene.scene.add(issueMarkers.object);
 }
 
@@ -913,6 +994,85 @@ function runAnalysis(): void {
       pendingAnalysis = null;
       const message = err instanceof Error ? err.message : String(err);
       renderAnalysisPanel(analysisResults, { state: 'error', message: `Analysis failed: ${message}` });
+    });
+}
+
+/**
+ * Overhang / bridge / unsupported analysis for the selected material, in a
+ * worker. Runs on load and whenever the material limits or the bead width
+ * change; a newer run supersedes an in-flight one.
+ */
+function runSupportAnalysis(): void {
+  if (!packed) return;
+  pendingSupport?.cancel();
+  supportReport = null;
+  currentToolpath?.setSupportClasses(null);
+  refreshIssueMarkers();
+  const profile = materialSettings.getProfile();
+  renderSupportPanel(supportResults, { state: 'running', profileName: profile.name }, supportClassCss);
+
+  const run = runAnalysisJob('support', packed, { profile, beadWidthMm: Number(extrusionWidthSlider.value) });
+  pendingSupport = run;
+  run.promise
+    .then((report) => {
+      pendingSupport = null;
+      supportReport = report;
+      currentToolpath?.setSupportClasses(report.classes);
+      const status: SupportStatus = { state: 'ready', report };
+      renderSupportPanel(supportResults, status, supportClassCss);
+      refreshIssueMarkers();
+    })
+    .catch((err: unknown) => {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      pendingSupport = null;
+      const message = err instanceof Error ? err.message : String(err);
+      renderSupportPanel(supportResults, { state: 'error', message: `Support analysis failed: ${message}` }, supportClassCss);
+    });
+}
+
+/** Drops collision results that no longer match the file, material or bead width. */
+function resetCollisions(): void {
+  pendingCollision?.cancel();
+  pendingCollision = null;
+  const had = collisionReport !== null;
+  collisionReport = null;
+  renderCollisionPanel(collisionResults, { state: 'idle' });
+  collisionRunButton.textContent = 'Check';
+  if (had) refreshIssueMarkers();
+}
+
+/** The on-demand collision check: only runs when asked for, so loading stays fast. */
+function runCollisionAnalysis(): void {
+  if (!packed) return;
+  pendingCollision?.cancel();
+  collisionReport = null;
+  refreshIssueMarkers();
+  renderCollisionPanel(collisionResults, { state: 'running' });
+  collisionRunButton.disabled = true;
+
+  const profile = materialSettings.getProfile();
+  const run = runAnalysisJob('collisions', packed, {
+    beadWidthMm: Number(extrusionWidthSlider.value),
+    nozzleClearanceMm: profile.nozzleClearanceMm,
+  });
+  pendingCollision = run;
+  run.promise
+    .then((report) => {
+      pendingCollision = null;
+      collisionReport = report;
+      const status: CollisionStatus = { state: 'ready', report };
+      renderCollisionPanel(collisionResults, status);
+      collisionRunButton.textContent = 'Re-check';
+      refreshIssueMarkers();
+    })
+    .catch((err: unknown) => {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      pendingCollision = null;
+      const message = err instanceof Error ? err.message : String(err);
+      renderCollisionPanel(collisionResults, { state: 'error', message: `Collision check failed: ${message}` });
+    })
+    .finally(() => {
+      collisionRunButton.disabled = false;
     });
 }
 
@@ -959,6 +1119,9 @@ async function loadFile(file: File): Promise<void> {
 function showParsedResult(result: ParseResult, fresh: boolean): void {
   currentResult = result;
   currentReport = null;
+  pendingSupport?.cancel();
+  pendingSupport = null;
+  supportReport = null;
 
   if (currentToolpath) {
     viewerScene.scene.remove(currentToolpath.object);
@@ -1015,6 +1178,13 @@ function showParsedResult(result: ParseResult, fresh: boolean): void {
   syncMeasureVisibility();
   refreshBoundingBox();
   runAnalysis();
+  if (fresh) {
+    // A file that names its material ("Material: Concrete", "filament_type = PLA") picks the limits.
+    const declared = matchMaterialProfile(result.metadata.material ?? result.metadata.filamentType);
+    if (declared) materialSettings.setProfileId(declared.id); // re-runs the support analysis if it changed
+  }
+  if (!supportReport && !pendingSupport) runSupportAnalysis();
+  resetCollisions();
 
   if (fresh) {
     startScreen.hidden = true;
