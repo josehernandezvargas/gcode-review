@@ -41,7 +41,9 @@ describe('analyzeSupport', () => {
     // 0.3 mm step per 0.2 mm layer = 56° from vertical; beads still overlap.
     const layers = Array.from({ length: 5 }, (_, k) => [[0, 0.3 * k, 10, 0.3 * k]] as Array<[number, number, number, number]>);
     const report = run(build(layers));
-    expect(countOf(report, 'steep-overhang')).toBe(4);
+    // One leaning wall is one problem area, not one per layer.
+    expect(countOf(report, 'steep-overhang')).toBe(1);
+    expect(report.groups[0].issues[0].message).toMatch(/^Layers 2–5:/);
     expect(report.classes[4]).toBe(SupportClass.Steep);
     expect(report.stats.maxOverhangDeg).toBeGreaterThan(55);
     // The same lean is fine for a material rated to 60°.
@@ -79,6 +81,29 @@ describe('analyzeSupport', () => {
     expect(countOf(report, 'unsupported')).toBe(1);
     expect(report.classes[1]).toBe(SupportClass.Unsupported);
     expect(report.groups[0].issues[0].message).toContain('one loose end');
+  });
+
+  it('gives every segment one class, so the class lengths add up to the whole', () => {
+    // A flaring wall drawn as many short segments, over a straight base.
+    const layers: Array<Array<[number, number, number, number]>> = [];
+    for (let k = 0; k < 8; k++) {
+      const y = k < 3 ? 0 : 0.3 * (k - 2);
+      layers.push(Array.from({ length: 20 }, (_, j) => [j * 0.5, y, (j + 1) * 0.5, y] as [number, number, number, number]));
+    }
+    const report = run(build(layers));
+    const s = report.stats;
+    const sum = s.okMm + s.nearLimitMm + s.bridgeMm + s.steepMm + s.longBridgeMm + s.unsupportedMm;
+    expect(sum).toBeCloseTo(s.extrudedMm, 6);
+    expect(Array.from(report.classes).every((c) => c >= SupportClass.Ok && c <= SupportClass.Unsupported)).toBe(true);
+    // One problem area, one marker, however many layers and segments it spans.
+    expect(report.groups.map((g) => g.count)).toEqual([1]);
+  });
+
+  it('does not flag a long move for a sliver over the edge', () => {
+    // 20 mm bead over a 19.8 mm base: the last 0.2 mm is out in the air.
+    const report = run(build([[[0, 0, 19.8, 0]], [[0, 0, 20, 0]]]));
+    expect(report.groups).toEqual([]);
+    expect(report.classes[1]).toBe(SupportClass.Ok);
   });
 
   it('warns when the bead size does not fit the material scale', () => {

@@ -280,6 +280,10 @@ function step(state: ModalState, line: ParsedLine): void {
       state.fanSpeed = 0;
       return;
     case 'G92':
+      if (params.X === undefined && params.Y === undefined && params.Z === undefined && params.E === undefined) {
+        state.x = state.y = state.z = state.e = 0;
+        return;
+      }
       if (params.X !== undefined) state.x = params.X * state.unitsScale;
       if (params.Y !== undefined) state.y = params.Y * state.unitsScale;
       if (params.Z !== undefined) state.z = params.Z * state.unitsScale;
@@ -411,7 +415,7 @@ function explainEffects(line: ParsedLine, before: ModalState): string[] {
     }
     case 'G92': {
       const set = ['X', 'Y', 'Z', 'E'].filter((a) => params[a] !== undefined).map((a) => `${a} = ${fmt(params[a])}`);
-      if (set.length > 0) effects.push(`Declares ${set.join(', ')} without moving.`);
+      effects.push(set.length > 0 ? `Declares ${set.join(', ')} without moving.` : 'Declares every axis to be 0 without moving.');
       return effects;
     }
     case 'M104':

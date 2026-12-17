@@ -209,3 +209,21 @@ describe('packToolpath', () => {
     expect(vertices[8]).toBeCloseTo(0.4, 5);
   });
 });
+
+describe('analyzeCollisions — one report per problem area', () => {
+  it('folds the same travel collision repeated layer after layer into one issue', () => {
+    const moves: Move[] = [];
+    const layers: Layer[] = [];
+    for (let k = 0; k < 5; k++) {
+      const z = 0.2 * (k + 1);
+      const start = moves.length;
+      moves.push(move(0, 0, z, 0, 10, z, true), move(0, 10, z, 10, 10, z, false), move(10, 10, z, 10, 0, z, true));
+      moves.push(move(10, 0, z, -5, 5, z, false));
+      layers.push({ index: k, z, startMove: start, endMove: moves.length });
+    }
+    const report = analyzeCollisions(packToolpath(moves, layers), { beadWidthMm: 0.4, nozzleClearanceMm: 1 });
+    const group = report.groups.find((g) => g.kind === 'travel-collision');
+    expect(group?.count).toBe(1);
+    expect(group?.issues[0].message).toMatch(/^Layers 1–5:.*5 spots/);
+  });
+});

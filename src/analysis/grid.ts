@@ -96,27 +96,99 @@ export function intersectSegments(
   return { x: ax0 + t * rx, y: ay0 + t * ry };
 }
 
-/** Collects at most `limit` issues of one kind while counting every occurrence. */
+/**
+ * Merging of nearby issues into one problem area: occurrences of the same
+ * kind within `radiusMm` in XY and `layerGap` layers of an area already
+ * found join it instead of starting a new one.
+ */
+export interface IssueMerge {
+  radiusMm: number;
+  layerGap: number;
+}
+
+interface Area {
+  issue: Issue;
+  firstLayer: number;
+  lastLayer: number;
+  occurrences: number;
+}
+
+/**
+ * Collects at most `limit` issues of one kind while counting every
+ * occurrence. With `merge`, nearby occurrences are folded into one area, so
+ * a defect that repeats along a wall or up a stack of layers is reported
+ * (and marked) once; `count` is then the number of areas.
+ */
 export class IssueCollector {
   count = 0;
   readonly issues: Issue[] = [];
+  private readonly areas: Area[] = [];
+  /** Spatial hash of area member points: cell key → area ids. */
+  private readonly index = new Map<number, number[]>();
+  /** Areas beyond the issue limit are still tracked so the count stays right, but capped. */
+  private static readonly MAX_AREAS = 20_000;
 
   constructor(
     readonly kind: IssueKind,
     readonly label: string,
     private readonly limit: number,
+    private readonly merge?: IssueMerge,
   ) {}
 
   add(issue: Issue): void {
-    this.count++;
-    if (this.issues.length < this.limit) this.issues.push(issue);
+    if (!this.merge || this.merge.radiusMm <= 0) {
+      this.count++;
+      if (this.issues.length < this.limit) this.issues.push(issue);
+      return;
+    }
+    const { radiusMm, layerGap } = this.merge;
+    const cx = Math.floor(issue.point.x / radiusMm);
+    const cy = Math.floor(issue.point.y / radiusMm);
+    let found = -1;
+    for (let y = cy - 1; y <= cy + 1 && found < 0; y++) {
+      for (let x = cx - 1; x <= cx + 1 && found < 0; x++) {
+        const bucket = this.index.get(cellKey(x, y));
+        if (!bucket) continue;
+        for (let k = bucket.length - 1; k >= 0; k--) {
+          const area = this.areas[bucket[k]];
+          if (issue.layerIndex - area.lastLayer > layerGap || area.firstLayer - issue.layerIndex > layerGap) continue;
+          found = bucket[k];
+          break;
+        }
+      }
+    }
+    if (found < 0) {
+      if (this.areas.length >= IssueCollector.MAX_AREAS) {
+        this.count++;
+        return;
+      }
+      found = this.areas.length;
+      this.areas.push({ issue, firstLayer: issue.layerIndex, lastLayer: issue.layerIndex, occurrences: 0 });
+      this.count++;
+    }
+    const area = this.areas[found];
+    area.occurrences++;
+    area.firstLayer = Math.min(area.firstLayer, issue.layerIndex);
+    area.lastLayer = Math.max(area.lastLayer, issue.layerIndex);
+    const key = cellKey(cx, cy);
+    const bucket = this.index.get(key);
+    if (!bucket) this.index.set(key, [found]);
+    else if (bucket[bucket.length - 1] !== found && !bucket.includes(found)) bucket.push(found);
   }
 
   toGroup(): IssueGroup {
-    return { kind: this.kind, label: this.label, count: this.count, issues: this.issues };
+    if (!this.merge || this.merge.radiusMm <= 0) {
+      return { kind: this.kind, label: this.label, count: this.count, issues: this.issues };
+    }
+    const issues = this.areas.slice(0, this.limit).map(({ issue, firstLayer, lastLayer, occurrences }) => {
+      let message = issue.message;
+      if (lastLayer > firstLayer) message = message.replace(/^Layer \d+:/, `Layers ${firstLayer + 1}–${lastLayer + 1}:`);
+      if (occurrences > 1) message += ` (${occurrences.toLocaleString('en-US')} spots in this area)`;
+      return { ...issue, message };
+    });
+    return { kind: this.kind, label: this.label, count: this.count, issues };
   }
 }
-
 
 /** Squared XY distance from a point to a segment, and where along it (0–1) the closest point is. */
 export function pointSegmentDistance(

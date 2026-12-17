@@ -62,7 +62,16 @@ For points every half bead width along each extruding move:
    centres, keeps a bead crossing dense infill from reading as an overhang.
 3. Beads on the first layer (at the lowest Z) sit on the plate.
 
-Consecutive bad points along one continuous path are then judged together:
+**Each segment is judged once.** A segment is one G-code move (or one piece
+of an arc). Its points are measured as above, then the segment gets a single
+verdict: it is a problem segment when at least one bead width of it (or half
+of it, for short segments) is past the limit or in the air, otherwise it is
+supported (or near the limit, when half of it is). A sliver at the end of a
+long move does not turn the whole move red.
+
+Consecutive problem segments along one continuous path then form a **run**,
+which is judged as a whole. Every segment belongs to at most one run, so the
+colours never stack and the shares in the legend add up to 100%:
 
 | Colour (Color by: Support) | Meaning |
 |---|---|
@@ -74,9 +83,16 @@ Consecutive bad points along one continuous path are then judged together:
 | Red — Unsupported | In the air with a loose end, no anchor, or curving, longer than *Max unsupported*. |
 | Grey | Not analysed yet, or travel. |
 
-Colours are per G-code move: a long move that is partly over the edge takes
-the worst colour along it. The issue markers and the list in Details sit at
-the worst point of each problem run; click a row to jump to its layer.
+Lengths used against the limits (bridge length, unsupported length) are the
+part of the run that is actually in the air, not the whole length of its
+moves.
+
+**One issue per problem area.** A run that sits on a run of the same kind on
+the layer below (a wall that keeps leaning out, an edge that hangs out layer
+after layer) joins it, so a leaning wall 40 layers tall is one row in
+Details, *Layers 22–61: up to 56° overhang over 1.6 m*, with one marker at
+its worst point, instead of a marker on every layer. Click a row to jump to
+that point's layer.
 
 The panel also shows the steepest overhang measured, the number and longest
 of the bridges, and how much of the extruded length falls in each class.
@@ -95,6 +111,10 @@ material or bead width changes.
 | Nozzle hits taller printed material | The nozzle tip, or anything within *Nozzle clearance* of it, passes below the top of a bead printed earlier (by more than half a layer). Catches one-at-a-time printing gone wrong, travel that dives through the part, a second tool or a non-planar pass coming back down. |
 | Travel crosses printed material (no Z-hop) | A travel at or below the current layer's height crossing a bead already laid on that layer — the nozzle drags through it. |
 | Bead crosses a bead of the same layer | An extruding move crossing an earlier bead of the same layer: material is deposited twice at the crossing. Normal for grid/triangle infill in plastics; a real blob for clay and concrete. |
+
+Hits are reported per area, the same way: hits within three bead widths (or
+the nozzle clearance, if larger) of each other, on the same or neighbouring
+layers, are one row and one marker, with the number of spots in it.
 
 Limits: the nozzle is modelled as a cylinder of the clearance radius, not the
 real cone, heater block, gantry or ducts. Results are advisory.

@@ -21,10 +21,43 @@ export function buildLayersFromComments(breakPoints: number[], moves: Move[]): L
   return layers;
 }
 
-/** Fallback: groups moves by Z-height transitions when no layer comments are present. */
+/**
+ * Fallback: groups moves by Z-height when no layer comments are present.
+ *
+ * A layer is the height material is laid at, so only extruding moves start
+ * one. A Z-hop (travel up, across, back down) therefore stays inside its
+ * layer instead of splitting it into three, and the travel up to the next
+ * layer belongs to the layer it leads to. A file with no extrusion at all is
+ * grouped by every Z change, as before.
+ */
 export function buildLayersFromZHeight(moves: Move[], tolerance = 0.01): Layer[] {
   if (moves.length === 0) return [];
+  if (!moves.some((m) => m.extruding)) return groupByAnyZ(moves, tolerance);
 
+  const layers: Layer[] = [];
+  let currentZ = NaN;
+  let startMove = 0;
+  /** End (exclusive) of the last extruding move seen in the current layer. */
+  let lastExtrusionEnd = 0;
+
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    if (!m.extruding) continue;
+    const z = m.z1;
+    if (Number.isNaN(currentZ)) {
+      currentZ = z;
+    } else if (Math.abs(z - currentZ) > tolerance) {
+      layers.push({ index: layers.length, z: currentZ, startMove, endMove: lastExtrusionEnd });
+      startMove = lastExtrusionEnd;
+      currentZ = z;
+    }
+    lastExtrusionEnd = i + 1;
+  }
+  layers.push({ index: layers.length, z: currentZ, startMove, endMove: moves.length });
+  return layers;
+}
+
+function groupByAnyZ(moves: Move[], tolerance: number): Layer[] {
   const layers: Layer[] = [];
   let currentZ = moves[0].z1;
   let startMove = 0;

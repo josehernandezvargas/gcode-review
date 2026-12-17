@@ -43,7 +43,15 @@ export interface ViewerScene {
   /** Repaints background, plate, grid and scale bar for a theme. Leaves the camera where it is. */
   setTheme(theme: Theme): void;
   resize(): void;
+  /**
+   * Draws a frame if anything asked for one since the last (see
+   * `invalidate`), or the camera moved. Call it every animation frame: an
+   * idle viewer then costs next to nothing instead of redrawing a few
+   * hundred thousand beads 60 times a second.
+   */
   render(): void;
+  /** Asks for a redraw on the next render() call. */
+  invalidate(): void;
   /**
    * Keeps the orbit target on a moving point (G-code coordinates, mm) — the
    * camera glides along with it, keeping its current angle and distance, so
@@ -161,6 +169,25 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
+
+  // ---- Render on demand.
+  let dirty = true;
+  let lastRenderAt = 0;
+  const invalidate = (): void => {
+    dirty = true;
+  };
+  controls.addEventListener('change', invalidate);
+  // Adding or removing anything (markers, overlays, a new toolpath) needs a frame.
+  const addToScene = scene.add.bind(scene);
+  const removeFromScene = scene.remove.bind(scene);
+  scene.add = (...objects: THREE.Object3D[]) => {
+    dirty = true;
+    return addToScene(...objects);
+  };
+  scene.remove = (...objects: THREE.Object3D[]) => {
+    dirty = true;
+    return removeFromScene(...objects);
+  };
 
   /** Size and centre (scene coordinates) of the printed part, for view presets and Fit. */
   let modelFrame = { center: new THREE.Vector3(), radius: 100 };
@@ -424,6 +451,7 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
     perspectiveCamera.aspect = width / (height || 1);
     updateProjection();
     renderer.setSize(width, height, false);
+    dirty = true;
   }
 
   const followTarget = new THREE.Vector3();
@@ -438,6 +466,9 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
     if (point) followTarget.set(point.x, point.z, -point.y);
   }
 
+  /** An idle viewer still redraws this often, in case a change didn't ask for a frame. */
+  const IDLE_REDRAW_MS = 1000;
+
   function render(): void {
     if (following) {
       followDelta.subVectors(followTarget, controls.target);
@@ -445,9 +476,15 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
         followDelta.multiplyScalar(FOLLOW_EASING);
         controls.target.add(followDelta);
         camera.position.add(followDelta);
+        dirty = true;
       }
     }
-    controls.update();
+    // True while the camera is still moving (damping included).
+    if (controls.update()) dirty = true;
+    const now = performance.now();
+    if (!dirty && now - lastRenderAt < IDLE_REDRAW_MS) return;
+    dirty = false;
+    lastRenderAt = now;
     renderer.render(scene, camera);
   }
 
@@ -489,6 +526,7 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
     setTheme,
     resize,
     render,
+    invalidate,
     setFollowPoint,
     dispose,
   };

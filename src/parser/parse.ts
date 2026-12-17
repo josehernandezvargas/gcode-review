@@ -125,6 +125,11 @@ function applyCommand(
       return;
     case 'G92':
       // Sets current position without moving — used to reset E, mainly.
+      // A bare G92 sets every axis to zero (Marlin, RepRap).
+      if (params.X === undefined && params.Y === undefined && params.Z === undefined && params.E === undefined) {
+        state.x = state.y = state.z = state.e = 0;
+        return;
+      }
       if (params.X !== undefined) state.x = params.X * state.unitsScale;
       if (params.Y !== undefined) state.y = params.Y * state.unitsScale;
       if (params.Z !== undefined) state.z = params.Z * state.unitsScale;
