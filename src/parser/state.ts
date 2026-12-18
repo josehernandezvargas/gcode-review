@@ -16,6 +16,12 @@ export interface ParserState {
   bedTempC?: number;
   /** Tool selected by the last `T<n>`; undefined until the file picks one. */
   tool?: number;
+  /**
+   * Per-drive E positions for `E0:E1:E2` words (mixing extruders), so
+   * absolute extrusion (M82) works per drive too. Undefined until a move
+   * carries one.
+   */
+  drives?: number[];
 }
 
 export function createInitialState(): ParserState {

@@ -40,6 +40,9 @@ header = [
 | `;Layer height: <mm>` | Default vertical bead size (else measured from Z steps) |
 | `;Bead width: <mm>` (or `;Extrusion width:`) | Default horizontal bead size (else 2× layer height) |
 
+Mixing-extruder files (`E0:E1:E2` per move) have their own header keys:
+see `docs/mixing.md`.
+
 Unknown keys are harmless — they're kept in `metadata.raw` and ignored.
 `;Layer count:`, `;Path length:`, and `;E mode:` aren't parsed today; they're
 in the recommendation because they cost nothing to emit and make the files

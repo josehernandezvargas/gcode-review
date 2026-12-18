@@ -1,8 +1,8 @@
 export { createViewerScene } from './scene';
 export type { ViewerScene, BuildVolumeOptions, ViewPreset, Projection, ViewerCamera, BackgroundMode } from './scene';
 export { BACKGROUND_MODES } from './scene';
-export { buildToolpath, DEFAULT_EXTRUSION_WIDTH, DEFAULT_LAYER_HEIGHT, COLOR_MODES, RENDER_MODES } from './toolpath';
-export type { Toolpath, ColorMode, RenderMode, LayerCount } from './toolpath';
+export { buildToolpath, DEFAULT_EXTRUSION_WIDTH, DEFAULT_LAYER_HEIGHT, COLOR_MODES, MIX_COLOR_MODES, RENDER_MODES } from './toolpath';
+export type { Toolpath, ColorMode, RenderMode, LayerCount, MixColorData } from './toolpath';
 export {
   MACHINE_PRESETS,
   FIT_TO_MODEL_ID,
@@ -33,6 +33,8 @@ export {
   DEFAULT_SOLID_BACKGROUND,
   ISSUE_COLORS,
   SUPPORT_CLASS_COLORS,
+  DEFAULT_MIX_COLORS,
+  MIX_DEVIATION_LEGEND,
 } from './colors';
 export { setLabelSizing } from './labels';
 export type { LabelSizing } from './labels';

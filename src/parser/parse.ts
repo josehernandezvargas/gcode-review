@@ -3,7 +3,15 @@ import { createInitialState, type ParserState } from './state';
 import { subdivideArc } from './arcs';
 import { buildLayersFromComments, buildLayersFromZHeight } from './layers';
 import { collectMetadata, isLayerChangeComment, parseFeatureTypeComment } from './metadata';
+import { buildMixing } from './mixing';
 import type { Bounds, Layer, Move, ParseResult, Vec3 } from './types';
+
+/**
+ * Per-move drive amounts for mixing-extruder files (`E0:E1:E2`), parallel to
+ * `moves`; null where the move has none. Kept out of Move so ordinary files
+ * pay nothing for it — buildMixing() turns it into typed arrays.
+ */
+type DriveAmounts = Array<number[] | null>;
 
 /**
  * Parses raw G-code text into a flat list of line-segment moves plus layer
@@ -17,6 +25,7 @@ export function parseGCode(text: string): ParseResult {
   const commentBreaks: number[] = [];
   const commentLines: string[] = [];
   let currentFeature: string | undefined;
+  const drives: DriveAmounts = [];
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     const tok = tokenizeLine(lines[lineIndex]);
@@ -37,7 +46,9 @@ export function parseGCode(text: string): ParseResult {
     }
 
     if (!tok.command) continue;
-    applyCommand(tok.command, tok.params, state, moves, currentFeature, lineIndex);
+    const movesBefore = moves.length;
+    const driveAmounts = applyCommand(tok.command, tok.params, tok.multi?.E, state, moves, currentFeature, lineIndex);
+    distributeDriveAmounts(drives, moves, movesBefore, driveAmounts);
   }
 
   const layers =
@@ -49,7 +60,10 @@ export function parseGCode(text: string): ParseResult {
   if (state.nozzleTempC !== undefined) metadata.nozzleTempC = state.nozzleTempC;
   if (state.bedTempC !== undefined) metadata.bedTempC = state.bedTempC;
 
+  const mixing = buildMixing(moves, drives, metadata);
+
   return {
+    ...(mixing ? { mixing } : {}),
     moves,
     layers,
     bounds: computeBounds(moves),
@@ -88,63 +102,115 @@ function computeExtrusionDistance(moves: Move[]): number {
   return total;
 }
 
+/**
+ * Records the drive amounts of the line that produced moves[from…] — split
+ * across an arc's segments by length — and pads `drives` to stay parallel.
+ */
+function distributeDriveAmounts(drives: DriveAmounts, moves: Move[], from: number, amounts: number[] | null): void {
+  const count = moves.length - from;
+  if (count <= 0) return;
+  while (drives.length < from) drives.push(null);
+  if (!amounts) {
+    for (let i = 0; i < count; i++) drives.push(null);
+    return;
+  }
+  if (count === 1) {
+    drives.push(amounts);
+    return;
+  }
+  let total = 0;
+  for (let i = from; i < moves.length; i++) total += segmentLength(moves[i]);
+  for (let i = from; i < moves.length; i++) {
+    const share = total > 0 ? segmentLength(moves[i]) / total : 1 / count;
+    drives.push(amounts.map((a) => a * share));
+  }
+}
+
+function segmentLength(m: Move): number {
+  return Math.hypot(m.x1 - m.x0, m.y1 - m.y0, m.z1 - m.z0);
+}
+
+/**
+ * Per-drive amounts this move pushes, from an `E0:E1:E2` word: relative
+ * values as they are (M83), absolute ones (M82) against each drive's last
+ * position. Updates the tracked drive positions.
+ */
+function resolveDriveAmounts(values: number[] | undefined, state: ParserState): number[] | null {
+  if (!values) return null;
+  const scale = state.unitsScale;
+  const previous = state.drives ?? [];
+  const amounts = values.map((v, i) => (state.absoluteExtrusion ? v * scale - (previous[i] ?? 0) : v * scale));
+  state.drives = values.map((v, i) => (state.absoluteExtrusion ? v * scale : (previous[i] ?? 0) + v * scale));
+  return amounts;
+}
+
+/** Applies one command; returns per-drive amounts when the move carried an `E0:E1:E2` word. */
 function applyCommand(
   command: string,
   params: Record<string, number>,
+  driveValues: number[] | undefined,
   state: ParserState,
   moves: Move[],
   feature: string | undefined,
   line: number,
-): void {
+): number[] | null {
   switch (command) {
     case 'G20':
       state.unitsScale = 25.4;
-      return;
+      return null;
     case 'G21':
       state.unitsScale = 1;
-      return;
+      return null;
     case 'G90':
       state.absolutePosition = true;
-      return;
+      return null;
     case 'G91':
       state.absolutePosition = false;
-      return;
+      return null;
     case 'M82':
       state.absoluteExtrusion = true;
-      return;
+      return null;
     case 'M83':
       state.absoluteExtrusion = false;
-      return;
+      return null;
     case 'M104':
     case 'M109':
       if (params.S !== undefined && state.nozzleTempC === undefined) state.nozzleTempC = params.S;
-      return;
+      return null;
     case 'M140':
     case 'M190':
       if (params.S !== undefined && state.bedTempC === undefined) state.bedTempC = params.S;
-      return;
+      return null;
     case 'G92':
       // Sets current position without moving — used to reset E, mainly.
       // A bare G92 sets every axis to zero (Marlin, RepRap).
       if (params.X === undefined && params.Y === undefined && params.Z === undefined && params.E === undefined) {
         state.x = state.y = state.z = state.e = 0;
-        return;
+        if (state.drives) state.drives = state.drives.map(() => 0);
+        return null;
       }
       if (params.X !== undefined) state.x = params.X * state.unitsScale;
       if (params.Y !== undefined) state.y = params.Y * state.unitsScale;
       if (params.Z !== undefined) state.z = params.Z * state.unitsScale;
-      if (params.E !== undefined) state.e = params.E * state.unitsScale;
-      return;
+      if (params.E !== undefined) {
+        state.e = params.E * state.unitsScale;
+        if (state.drives) state.drives = state.drives.map(() => state.e);
+      }
+      return null;
     case 'G0':
     case 'G1':
-      applyLinearMove(params, state, moves, feature, line);
-      return;
     case 'G2':
-    case 'G3':
-      applyArcMove(command === 'G2', params, state, moves, feature, line);
-      return;
+    case 'G3': {
+      const amounts = resolveDriveAmounts(driveValues, state);
+      // On a mixing extruder the move extrudes when any drive advances, not
+      // only the first one.
+      const extrudes = amounts ? amounts.some((a) => a > 1e-9) : undefined;
+      if (command === 'G0' || command === 'G1') applyLinearMove(params, state, moves, feature, line, extrudes);
+      else applyArcMove(command === 'G2', params, state, moves, feature, line, extrudes);
+      return amounts;
+    }
     default:
-      return;
+      return null;
   }
 }
 
@@ -187,10 +253,11 @@ function applyLinearMove(
   moves: Move[],
   feature: string | undefined,
   line: number,
+  extrudes?: boolean,
 ): void {
   const { x, y, z, e } = resolveTarget(params, state);
   const feedrate = params.F !== undefined ? params.F : state.feedrate;
-  const extruding = e > state.e + 1e-9;
+  const extruding = extrudes ?? e > state.e + 1e-9;
 
   if (x !== state.x || y !== state.y || z !== state.z || extruding) {
     moves.push({
@@ -222,13 +289,14 @@ function applyArcMove(
   moves: Move[],
   feature: string | undefined,
   line: number,
+  extrudes?: boolean,
 ): void {
   const scale = state.unitsScale;
   const { x, y, z, e } = resolveTarget(params, state);
   const i = (params.I ?? 0) * scale;
   const j = (params.J ?? 0) * scale;
   const feedrate = params.F !== undefined ? params.F : state.feedrate;
-  const extruding = e > state.e + 1e-9;
+  const extruding = extrudes ?? e > state.e + 1e-9;
 
   const points = subdivideArc({
     start: { x: state.x, y: state.y, z: state.z },

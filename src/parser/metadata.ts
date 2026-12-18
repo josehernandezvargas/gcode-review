@@ -1,4 +1,4 @@
-import type { ParseMetadata } from './types';
+import type { MixingHeader, ParseMetadata } from './types';
 
 /**
  * Matches Cura (`;LAYER:n`), PrusaSlicer/Slic3r (`;LAYER_CHANGE`), and the
@@ -55,6 +55,65 @@ const CUSTOM_BEAD_WIDTH_RE = /^(?:Bead|Extrusion) width:\s*([\d.]+)/i;
 // ";Build volume: 1200 x 600 x 600" (mm) and ";Origin: center" / ";Origin: corner"
 const CUSTOM_BUILD_VOLUME_RE = /^Build volume:\s*([\d.]+)\s*[x×]\s*([\d.]+)\s*[x×]\s*([\d.]+)/i;
 const CUSTOM_ORIGIN_RE = /^Origin:\s*(center|corner)/i;
+// Grasshopper "Delta Export" one-line settings summary:
+// ";NOZZLE: 10.0  LAYER: 4.0  FIRST_LAYER: 2.0  E: 2.4  F: 600.0  E/mm: 30.56 …"
+const DELTA_SETTINGS_RE = /^NOZZLE:\s*([\d.]+)/i;
+const DELTA_LAYER_RE = /(?:^|\s)LAYER:\s*([\d.]+)/i;
+const E_PER_MM_RE = /(?:^|\s)E\/mm:\s*([\d.]+)/i;
+// Mixing extruder header (see docs/mixing.md):
+// ";MODE: mixing (mix = share of B)", ";MIX_DELAY: 120 E0 (~4 mm look-ahead)",
+// ";E0: 859774  E1(A): 573829  E2(B): 285945", ";Material A: White clay"
+const MIX_MODE_RE = /^MODE:\s*(.*mix.*)$/i;
+const MIX_DELAY_RE = /^MIX_DELAY:\s*([\d.]+)/i;
+const MIX_DELAY_MM_RE = /~\s*([\d.]+)\s*mm/i;
+const MIX_DRIVE_RE = /(?:^|\s)E(\d+)\(([^)]+)\):\s*([\d.]+)/gi;
+const MIX_TOTAL_RE = /^E(\d+):\s*([\d.]+)/i;
+const MIX_MATERIAL_NAME_RE = /^Material\s+([A-Z0-9]{1,3}):\s*(.+)/i;
+
+/** Reads the mixing-extruder header keys from one comment line into `header`. */
+function collectMixingHeader(line: string, header: MixingHeader): boolean {
+  let found = false;
+  const mode = line.match(MIX_MODE_RE);
+  if (mode && header.mode === undefined) {
+    header.mode = mode[1].trim();
+    found = true;
+  }
+  const delay = line.match(MIX_DELAY_RE);
+  if (delay && header.delayCompensation === undefined) {
+    header.delayCompensation = parseFloat(delay[1]);
+    const mm = line.match(MIX_DELAY_MM_RE);
+    if (mm) header.delayCompensationMm = parseFloat(mm[1]);
+    found = true;
+  }
+  const drives = [...line.matchAll(MIX_DRIVE_RE)];
+  if (drives.length > 0) {
+    for (const d of drives) {
+      const label = d[2].trim();
+      const existing = header.materials.find((m) => m.label.toLowerCase() === label.toLowerCase());
+      const entry = existing ?? { label };
+      if (entry.channel === undefined) entry.channel = parseInt(d[1], 10);
+      if (entry.declaredTotal === undefined) entry.declaredTotal = parseFloat(d[3]);
+      if (!existing) header.materials.push(entry);
+    }
+    const total = line.match(MIX_TOTAL_RE);
+    if (total && header.totalChannel === undefined) header.totalChannel = parseInt(total[1], 10);
+    found = true;
+  }
+  const name = line.match(MIX_MATERIAL_NAME_RE);
+  if (name) {
+    const label = name[1];
+    const existing = header.materials.find((m) => m.label.toLowerCase() === label.toLowerCase());
+    if (existing) existing.name ??= name[2].trim();
+    else header.materials.push({ label, name: name[2].trim() });
+    found = true;
+  }
+  const ePerMm = line.match(E_PER_MM_RE);
+  if (ePerMm && header.ePerMm === undefined) {
+    header.ePerMm = parseFloat(ePerMm[1]);
+    found = true;
+  }
+  return found;
+}
 
 /**
  * Best-effort extraction of header/footer stats from comment lines. Every
@@ -64,8 +123,19 @@ export function collectMetadata(commentLines: string[]): ParseMetadata {
   const metadata: ParseMetadata = { raw: commentLines };
   // "File created <date>" and its time are two separate, adjacent comment lines.
   let pendingCreatedDate: string | undefined;
+  const mixing: MixingHeader = { materials: [] };
+  let sawMixing = false;
 
   for (const line of commentLines) {
+    if (collectMixingHeader(line, mixing)) sawMixing = true;
+
+    const delta = line.match(DELTA_SETTINGS_RE);
+    if (delta) {
+      if (metadata.nozzleDiameterMm === undefined) metadata.nozzleDiameterMm = parseFloat(delta[1]);
+      const layer = line.match(DELTA_LAYER_RE);
+      if (layer && metadata.layerHeightMm === undefined) metadata.layerHeightMm = parseFloat(layer[1]);
+    }
+
     if (metadata.createdAt === undefined) {
       if (pendingCreatedDate !== undefined) {
         const createdTime = line.match(CURA_CREATED_TIME_RE);
@@ -165,6 +235,10 @@ export function collectMetadata(commentLines: string[]): ParseMetadata {
     }
   }
 
+  if (sawMixing) {
+    mixing.materials.sort((a, b) => (a.channel ?? 99) - (b.channel ?? 99) || a.label.localeCompare(b.label));
+    metadata.mixing = mixing;
+  }
   return metadata;
 }
 

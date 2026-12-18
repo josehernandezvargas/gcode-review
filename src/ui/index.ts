@@ -24,3 +24,7 @@ export type { EditSummary } from './edit-buffer';
 export { initMotionSettings, loadMotionSettings } from './motion-settings';
 export { initAppearanceSettings, sanitizeAppearance, defaultAppearance, CUSTOM_MATERIAL_ID } from './appearance';
 export type { AppearanceSettings, AppearanceElements, AppearanceOptionLists, LabelSizingMode } from './appearance';
+export { initMixingSettings, sanitizeMixingSettings, defaultMixingSettings } from './mixing-settings';
+export type { MixingSettings, MixingElements, MixingController, DelayUnit } from './mixing-settings';
+export { renderMixingPanel } from './mixing-panel';
+export type { MixingPanelState } from './mixing-panel';

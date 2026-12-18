@@ -7,6 +7,8 @@ import {
   featureToColor,
   heightToColor,
   layerToColor,
+  mixDeviationToColor,
+  mixToColor,
   speedToColor,
   supportClassToColor,
   SUPPORT_TRAVEL_COLOR,
@@ -19,9 +21,48 @@ import { createTubeMesh, type TubeMesh, type TubeStyle } from './tubes';
  * `move-type` paints extrusion in the material colour and travel blue.
  * `support` paints each bead by the support analysis (overhangs, bridges,
  * unsupported runs) — see setSupportClasses.
+ * `mix`, `mix-nozzle` and `mix-deviation` are for two-material mixing
+ * extruders: the mix as commanded in the file, as predicted at the nozzle
+ * after the mixing delay, and how far apart those are — see setMixData.
  */
-export type ColorMode = 'move-type' | 'feature' | 'speed' | 'layer' | 'height' | 'tool' | 'support';
-export const COLOR_MODES: readonly ColorMode[] = ['move-type', 'feature', 'speed', 'layer', 'height', 'tool', 'support'];
+export type ColorMode =
+  | 'move-type'
+  | 'feature'
+  | 'speed'
+  | 'layer'
+  | 'height'
+  | 'tool'
+  | 'support'
+  | 'mix'
+  | 'mix-nozzle'
+  | 'mix-deviation';
+export const COLOR_MODES: readonly ColorMode[] = [
+  'move-type',
+  'feature',
+  'speed',
+  'layer',
+  'height',
+  'tool',
+  'support',
+  'mix',
+  'mix-nozzle',
+  'mix-deviation',
+];
+/** Colour modes that need mix data (a mixing-extruder file). */
+export const MIX_COLOR_MODES: readonly ColorMode[] = ['mix', 'mix-nozzle', 'mix-deviation'];
+
+/** Per-move mix values for the `mix*` colour modes, all indexed like the parsed moves. */
+export interface MixColorData {
+  /** Share of B as written in the file. */
+  commanded: Float32Array;
+  /** Predicted share of B at the nozzle. */
+  nozzle: Float32Array;
+  /** |nozzle − intended|. */
+  deviation: Float32Array;
+  /** CSS colours of material A and B. */
+  colorA: string;
+  colorB: string;
+}
 /** `tubes` is the lit, solid bead; `flat`, `wireframe` and `xray` are tube variants; `lines` is 1px lines. */
 export type RenderMode = 'tubes' | 'flat' | 'wireframe' | 'xray' | 'lines';
 export const RENDER_MODES: readonly RenderMode[] = ['tubes', 'flat', 'wireframe', 'xray', 'lines'];
@@ -81,6 +122,8 @@ export interface Toolpath {
    * everything neutral grey.
    */
   setSupportClasses(classes: Uint8Array | null): void;
+  /** Mix values and material colours for the `mix*` colour modes; null paints them grey. */
+  setMixData(data: MixColorData | null): void;
   /** Number of leading moves currently revealed by the scrubber. */
   getVisibleMoveCount(): number;
   dispose(): void;
@@ -100,6 +143,7 @@ interface ColorContext {
   /** Whether the subset is travel (the support mode greys it out). */
   travel: boolean;
   support: { classes: Uint8Array | null };
+  mix: { data: MixColorData | null; a: THREE.Color; b: THREE.Color };
 }
 
 function resolveMoveColor(
@@ -124,6 +168,16 @@ function resolveMoveColor(
     case 'support':
       if (ctx.travel) return out.copy(SUPPORT_TRAVEL_COLOR);
       return supportClassToColor(ctx.support.classes?.[ctx.moveIndexFor[index]], out);
+    case 'mix':
+    case 'mix-nozzle':
+    case 'mix-deviation': {
+      if (ctx.travel) return out.copy(SUPPORT_TRAVEL_COLOR);
+      const data = ctx.mix.data;
+      const i = ctx.moveIndexFor[index];
+      if (mode === 'mix-deviation') return mixDeviationToColor(data ? data.deviation[i] : NaN, undefined, out);
+      const share = data ? (mode === 'mix' ? data.commanded[i] : data.nozzle[i]) : NaN;
+      return mixToColor(share, ctx.mix.a, ctx.mix.b, out);
+    }
     default:
       return out.copy(fallback);
   }
@@ -286,12 +340,14 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
 
   const ranges = { minFeedrate, maxFeedrate, minZ, maxZ, totalLayers: layers.length };
   const support: ColorContext['support'] = { classes: null };
+  const mix: ColorContext['mix'] = { data: null, a: new THREE.Color(), b: new THREE.Color() };
   const extrudeCtx: ColorContext = {
     ...ranges,
     layerIndexFor: extrudeLayerIndex,
     moveIndexFor: extrudeMoveIndex,
     travel: false,
     support,
+    mix,
   };
   const travelCtx: ColorContext = {
     ...ranges,
@@ -299,6 +355,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     moveIndexFor: travelMoveIndex,
     travel: true,
     support,
+    mix,
   };
   const materialColor = EXTRUSION_COLOR.clone();
   let colorMode: ColorMode = 'move-type';
@@ -504,6 +561,15 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     if (colorMode === 'support') setColorMode(colorMode);
   }
 
+  function setMixData(data: MixColorData | null): void {
+    mix.data = data && data.commanded.length === moves.length ? data : null;
+    if (mix.data) {
+      mix.a.set(mix.data.colorA);
+      mix.b.set(mix.data.colorB);
+    }
+    if (MIX_COLOR_MODES.includes(colorMode)) setColorMode(colorMode);
+  }
+
   function setMaterialColor(color: string): void {
     const next = new THREE.Color(color);
     if (next.equals(materialColor)) return;
@@ -573,6 +639,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     setColorMode,
     setMaterialColor,
     setSupportClasses,
+    setMixData,
     setRenderMode,
     setExtrusionWidth,
     setLayerHeight,

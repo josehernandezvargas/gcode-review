@@ -2,6 +2,13 @@ export interface TokenizedLine {
   /** e.g. "G1", "M83" — null if the line has no command word (pure comment/blank). */
   command: string | null;
   params: Record<string, number>;
+  /**
+   * Colon-separated values of a word, e.g. RepRapFirmware's per-drive
+   * `E1.2:0.8:0.4` on a mixing extruder. Only present for words that have a
+   * colon; `params` still holds the first value, so code that knows nothing
+   * about mixing reads such a line as before.
+   */
+  multi?: Record<string, number[]>;
   comment: string | null;
 }
 
@@ -30,6 +37,7 @@ export function tokenizeLine(rawLine: string): TokenizedLine {
   const parts = line.split(/\s+/);
   let command: string | null = null;
   const params: Record<string, number> = {};
+  let multi: Record<string, number[]> | undefined;
 
   for (const part of parts) {
     const letter = part[0]?.toUpperCase();
@@ -41,11 +49,16 @@ export function tokenizeLine(rawLine: string): TokenizedLine {
       continue;
     }
 
-    const value = parseFloat(part.slice(1));
+    const text = part.slice(1);
+    const value = parseFloat(text);
     if (!Number.isNaN(value)) {
       params[letter] = value;
+      if (text.includes(':')) {
+        const values = text.split(':').map((v) => parseFloat(v));
+        if (values.every((v) => !Number.isNaN(v))) (multi ??= {})[letter] = values;
+      }
     }
   }
 
-  return { command, params, comment };
+  return multi ? { command, params, multi, comment } : { command, params, comment };
 }

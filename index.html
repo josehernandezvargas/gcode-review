@@ -147,6 +147,12 @@
             <div id="measure-readout"></div>
             <button id="measure-clear" type="button" class="panel-action">Clear</button>
           </section>
+          <section class="panel" id="mixing-section" hidden>
+            <header class="panel-header">
+              <h2 title="Two-material mixing extruder: the mix the file commands and what is predicted to leave the nozzle">Mixing</h2>
+            </header>
+            <div id="mixing-results"></div>
+          </section>
           <section class="panel">
             <header class="panel-header">
               <h2>Analysis</h2>
@@ -203,6 +209,9 @@
               <option value="height">Height (Z)</option>
               <option value="tool">Extruder (T0, T1 …)</option>
               <option value="support" title="Overhangs, bridges and unsupported beads for the material in Settings → Print analysis">Support (overhangs)</option>
+              <option value="mix" data-mixing title="Blend of material A and B as each move commands it">Mix (in file)</option>
+              <option value="mix-nozzle" data-mixing title="Mix predicted to leave the nozzle, after the mixing delay (Settings → Mixing)">Mix (at nozzle)</option>
+              <option value="mix-deviation" data-mixing title="How far the nozzle mix is from the intended mix">Mix deviation</option>
             </select>
           </label>
           <button id="inspector-toggle" type="button" aria-pressed="false" aria-controls="inspector" title="Show the G-code line by line (I)">Inspector</button>
@@ -270,6 +279,42 @@
               <span id="panel-opacity-label" class="range-value">80%</span>
             </label>
             <button id="appearance-reset" type="button">Reset</button>
+          </fieldset>
+          <fieldset id="mixing-settings" class="settings-group">
+            <legend title="Two-material mixing extruders (per-move E0:E1:E2 values). The delay model predicts what leaves the nozzle; see docs/mixing.md.">
+              Mixing (two materials)
+            </legend>
+            <label title="Name and colour of material A; mixes are drawn as the blend of A and B">
+              A
+              <input id="mix-name-a" type="text" maxlength="60" size="10" aria-label="Material A name" />
+              <input id="mix-color-a" type="color" aria-label="Material A colour" />
+            </label>
+            <label title="Name and colour of material B">
+              B
+              <input id="mix-name-b" type="text" maxlength="60" size="10" aria-label="Material B name" />
+              <input id="mix-color-b" type="color" aria-label="Material B colour" />
+            </label>
+            <button id="mix-swap" type="button" title="Swap the names and colours of A and B">Swap</button>
+            <label title="Material volume between the mixer and the nozzle exit: a change of mix reaches the part only after this much has been pushed out. In the file's E units, or as mm of bead at the file's E per mm.">
+              Mixing delay
+              <input id="mix-delay" type="number" min="0" step="10" />
+              <select id="mix-delay-unit" aria-label="Delay unit">
+                <option value="e">E</option>
+                <option value="mm">mm of bead</option>
+              </select>
+              <span id="mix-delay-hint" class="range-value"></span>
+            </label>
+            <label title="How much of the delay volume blends neighbouring mixes (a stirred chamber) rather than just arriving late. 0% = sharp but late; 100% = late and smeared.">
+              Blend
+              <input id="mix-smear" type="range" min="0" max="100" step="5" />
+              <span id="mix-smear-label" class="range-value">30%</span>
+            </label>
+            <label title="Look-ahead the exporter already applied (;MIX_DELAY: header): the mix written at a point is the one intended this much material further on. Filled in from each file; edit to try another value.">
+              Compensation in file
+              <input id="mix-compensation" type="number" min="0" step="10" />
+              <span id="mix-compensation-hint" class="range-value">E</span>
+            </label>
+            <button id="mix-reset" type="button">Reset</button>
           </fieldset>
           <fieldset id="material-settings" class="settings-group">
             <legend title="Limits the overhang, bridge and collision analysis checks against. Guideline values; edit them for your material and machine.">

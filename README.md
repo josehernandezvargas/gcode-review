@@ -10,6 +10,10 @@ A standalone, browser-based viewer for reviewing G-code files.
   height, extruder), material presets, backgrounds, render modes, fixed
   screen-size labels, and see-through inspector/details panels you can hide
   (`I`, `D`) to see the model full size. See [`docs/appearance.md`](docs/appearance.md).
+- **Mixing extruders (two materials):** per-move `E0:E1:E2` values are drawn
+  as the blend of material A and B, as commanded and as predicted at the
+  nozzle after the mixing delay, with a deviation view to check the file's
+  delay compensation. See [`docs/mixing.md`](docs/mixing.md).
 - **G-code inspector:** an optional overlay panel (Inspector button, or press `I`)
   listing the file line by line with syntax colours, go-to-line, find, and an
   explanation of each line. See [`docs/inspector.md`](docs/inspector.md).

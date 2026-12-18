@@ -194,6 +194,37 @@ export function toolToColor(tool: number | undefined, out = new THREE.Color()): 
   return out.copy(TOOL_COLORS[index]);
 }
 
+/**
+ * "Color by: Mix" — default colours of the two materials of a mixing
+ * extruder (A, B). The user picks their own in Settings → Mixing; a mix is
+ * drawn as the blend of the two.
+ */
+export const DEFAULT_MIX_COLORS = { a: '#f2efe6', b: '#c0442a' } as const;
+/** Moves on a mixing file that push neither material (or files without mix data). */
+export const MIX_NONE_COLOR = new THREE.Color(0x8a8f96);
+
+/** Blends material A and B colours by the share of B (0 = all A, 1 = all B). */
+export function mixToColor(shareB: number, a: THREE.Color, b: THREE.Color, out = new THREE.Color()): THREE.Color {
+  if (Number.isNaN(shareB)) return out.copy(MIX_NONE_COLOR);
+  return out.copy(a).lerp(b, Math.min(1, Math.max(0, shareB)));
+}
+
+/**
+ * "Color by: Mix deviation" — how far the predicted mix at the nozzle is from
+ * the intended one: green on target, yellow at 10 points off, red from
+ * `full` (share of B, default 20 points) on.
+ */
+const DEVIATION_STOPS = [new THREE.Color(0x3fbf6f), new THREE.Color(0xf2c230), new THREE.Color(0xff2d2d)];
+export function mixDeviationToColor(deviation: number, full = 0.2, out = new THREE.Color()): THREE.Color {
+  if (Number.isNaN(deviation)) return out.copy(MIX_NONE_COLOR);
+  const t = Math.min(1, Math.max(0, deviation / full)) * 2;
+  return t <= 1
+    ? out.copy(DEVIATION_STOPS[0]).lerp(DEVIATION_STOPS[1], t)
+    : out.copy(DEVIATION_STOPS[1]).lerp(DEVIATION_STOPS[2], t - 1);
+}
+/** CSS stops of the deviation scale, for the legend. */
+export const MIX_DEVIATION_LEGEND = DEVIATION_STOPS.map((c) => `#${c.getHexString()}`);
+
 // Canonical feature-type colors, keyed by substrings found in Cura/PrusaSlicer/Slic3r
 // `;TYPE:` comments (which use different casing/wording for the same concepts).
 const FEATURE_COLOR_RULES: Array<{ match: RegExp; color: THREE.Color }> = [

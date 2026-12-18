@@ -184,6 +184,11 @@ const COMMANDS: Record<string, CommandInfo> = {
   M300: { title: 'Beep', description: 'Plays a tone.', params: { S: 'Frequency (Hz)', P: 'Duration (ms)' } },
   M400: { title: 'Finish moves', description: 'Waits until all buffered moves are complete.' },
   M420: { title: 'Bed levelling state', description: 'Enables or disables the stored levelling mesh.', params: { S: '1 = on, 0 = off', Z: 'Fade height (mm)' } },
+  M567: {
+    title: 'Set mixing ratio',
+    description: 'Sets the mix of a mixing tool (RepRapFirmware): how the extrusion is shared between its drives. Per-move E0:E1:E2 values override it for that move.',
+    params: { P: 'Tool number', E: 'Share of each drive, colon-separated (E1:1:1)' },
+  },
   M900: { title: 'Linear advance', description: 'Sets the pressure-advance factor.', params: { K: 'Advance factor' } },
 };
 
@@ -223,6 +228,8 @@ interface ParsedLine {
   comment: string | null;
   /** Raw text of free-text arguments (M117 message), if any. */
   text?: string;
+  /** Colon-separated per-drive values (`E1.2:0.8:0.4`). */
+  multi?: Record<string, number[]>;
 }
 
 function parseLine(raw: string): ParsedLine {
@@ -239,7 +246,7 @@ function parseLine(raw: string): ParsedLine {
     const code = /[GM]\d+\s?(.*)$/i.exec(raw.split(';')[0]);
     text = code?.[1]?.trim() || undefined;
   }
-  return { command, params: tok.params, comment: tok.comment, text };
+  return { command, params: tok.params, comment: tok.comment, text, ...(tok.multi ? { multi: tok.multi } : {}) };
 }
 
 /** Advances modal state past one line. Mirrors the parser's applyCommand for everything it tracks. */
@@ -389,6 +396,9 @@ function explainEffects(line: ParsedLine, before: ModalState): string[] {
         effects.push(command === 'G0' || params.E === undefined ? 'Travel move — nothing is deposited.' : 'No extrusion on this move.');
       }
 
+      const drives = line.multi?.E;
+      if (drives && drives.length > 1) effects.push(describeDrives(drives, before.absoluteExtrusion));
+
       const feed = params.F ?? before.feedrate;
       if (feed > 0) {
         const source = params.F !== undefined ? 'set here' : 'carried over from an earlier line';
@@ -455,6 +465,24 @@ function explainEffects(line: ParsedLine, before: ModalState): string[] {
       }
       return effects;
   }
+}
+
+/**
+ * Mixing extruder: one E value per drive. When the first drive carries the
+ * sum of the others (E0 = E1 + E2, as Delta Export writes it), the shares
+ * are of E1/E2 — the two materials.
+ */
+function describeDrives(drives: number[], absolute: boolean): string {
+  const parts = drives.map((v, i) => `E${i} ${fmt(v, 4)}`).join(', ');
+  const rest = drives.slice(1).reduce((sum, v) => sum + v, 0);
+  const firstIsTotal = drives.length >= 3 && rest > 0 && Math.abs(drives[0] - rest) <= 0.02 * rest;
+  const shared = firstIsTotal ? drives.slice(1) : drives;
+  const offset = firstIsTotal ? 1 : 0;
+  const sum = shared.reduce((a, v) => a + Math.max(0, v), 0);
+  const kind = absolute ? 'positions' : 'amounts';
+  if (absolute || sum <= 0) return `Mixing extruder drive ${kind}: ${parts}.`;
+  const shares = shared.map((v, i) => `E${i + offset} ${fmt((Math.max(0, v) / sum) * 100, 1)} %`).join(' / ');
+  return `Mixing extruder drive ${kind}: ${parts}${firstIsTotal ? ' (E0 is the total)' : ''} — mix ${shares}.`;
 }
 
 function describe(line: ParsedLine, before: ModalState): Omit<LineExplanation, 'before'> {

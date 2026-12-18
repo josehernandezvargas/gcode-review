@@ -22,6 +22,9 @@ import {
   SUPPORT_CLASS_COLORS,
   DEFAULT_SOLID_BACKGROUND,
   COLOR_MODES,
+  MIX_COLOR_MODES,
+  DEFAULT_MIX_COLORS,
+  MIX_DEVIATION_LEGEND,
   RENDER_MODES,
   BACKGROUND_MODES,
   setLabelSizing,
@@ -53,6 +56,8 @@ import {
   saveViewOptions,
   initMotionSettings,
   initAppearanceSettings,
+  initMixingSettings,
+  renderMixingPanel,
   type AppearanceSettings,
   type AnalysisStatus,
   type SupportStatus,
@@ -73,6 +78,8 @@ import {
   MATERIAL_PROFILES,
   PROFILE_NUMBER_FIELDS,
   matchMaterialProfile,
+  predictMix,
+  type MixLagResult,
   type MotionSettings,
   type MotionTimeline,
   type PackedToolpath,
@@ -132,6 +139,8 @@ const supportResults = document.getElementById('support-results') as HTMLElement
 const supportProfileQuick = document.getElementById('support-profile-quick') as HTMLSelectElement;
 const collisionRunButton = document.getElementById('collision-run') as HTMLButtonElement;
 const collisionResults = document.getElementById('collision-results') as HTMLElement;
+const mixingSection = document.getElementById('mixing-section') as HTMLElement;
+const mixingResults = document.getElementById('mixing-results') as HTMLElement;
 const inspectorPanel = document.getElementById('inspector') as HTMLElement;
 const inspectorToggle = document.getElementById('inspector-toggle') as HTMLButtonElement;
 const inspectorClose = document.getElementById('inspector-close') as HTMLButtonElement;
@@ -267,6 +276,115 @@ let appearance: AppearanceSettings = initAppearanceSettings(
   },
 );
 
+// ---- Mixing extruder: two materials, mix colours and the nozzle-lag model ----
+
+/** Lag-model prediction for the loaded file; null without mix data. */
+let mixPrediction: MixLagResult | null = null;
+let mixRange = { min: 0, max: 0 };
+
+const mixingSettings = initMixingSettings(
+  {
+    nameA: document.getElementById('mix-name-a') as HTMLInputElement,
+    nameB: document.getElementById('mix-name-b') as HTMLInputElement,
+    colorA: document.getElementById('mix-color-a') as HTMLInputElement,
+    colorB: document.getElementById('mix-color-b') as HTMLInputElement,
+    delay: document.getElementById('mix-delay') as HTMLInputElement,
+    delayUnit: document.getElementById('mix-delay-unit') as HTMLSelectElement,
+    delayHint: document.getElementById('mix-delay-hint') as HTMLElement,
+    smear: document.getElementById('mix-smear') as HTMLInputElement,
+    smearLabel: document.getElementById('mix-smear-label') as HTMLElement,
+    compensation: document.getElementById('mix-compensation') as HTMLInputElement,
+    compensationHint: document.getElementById('mix-compensation-hint') as HTMLElement,
+    swap: document.getElementById('mix-swap') as HTMLButtonElement,
+    reset: document.getElementById('mix-reset') as HTMLButtonElement,
+  },
+  DEFAULT_MIX_COLORS,
+  (_settings, colorsOnly) => refreshMixing(!colorsOnly),
+);
+
+/** Display names of A and B: the user's, else the file's, else "Material A/B". */
+function mixNames(): [string, string] {
+  const data = currentResult?.mixing;
+  const s = mixingSettings.getSettings();
+  const [a, b] = data?.materials ?? [{ label: 'A' }, { label: 'B' }];
+  return [s.nameA || a.name || `Material ${a.label}`, s.nameB || b.name || `Material ${b.label}`];
+}
+
+/**
+ * Re-runs the lag model (unless only names/colours changed) and hands the
+ * mix values to the toolpath and the Details panel. Cheap — one pass over
+ * the moves — so it runs on the main thread on every settings edit.
+ */
+function refreshMixing(recompute = true): void {
+  const data = currentResult?.mixing;
+  for (const option of colorModeSelect.querySelectorAll<HTMLOptionElement>('option[data-mixing]')) option.hidden = !data;
+  if (!data) {
+    mixPrediction = null;
+    currentToolpath?.setMixData(null);
+    renderMixing();
+    return;
+  }
+  if (recompute || !mixPrediction) {
+    const s = mixingSettings.getSettings();
+    mixPrediction = predictMix(data.commanded, data.amount, {
+      delay: mixingSettings.delayInE(),
+      smear: s.smearPct / 100,
+      compensation: mixingSettings.getCompensation(),
+    });
+  }
+  const s = mixingSettings.getSettings();
+  currentToolpath?.setMixData({
+    commanded: data.commanded,
+    nozzle: mixPrediction.nozzle,
+    deviation: mixPrediction.deviation,
+    colorA: s.colorA,
+    colorB: s.colorB,
+  });
+  renderMixing();
+  viewerScene.invalidate();
+}
+
+function renderMixing(): void {
+  const data = currentResult?.mixing;
+  mixingSection.hidden = !data;
+  if (!data || !mixPrediction) {
+    renderMixingPanel(mixingResults, null);
+    return;
+  }
+  const s = mixingSettings.getSettings();
+  renderMixingPanel(mixingResults, {
+    data,
+    names: mixNames(),
+    colors: [s.colorA, s.colorB],
+    stats: mixPrediction.stats,
+    delayE: mixingSettings.delayInE(),
+    compensationE: mixingSettings.getCompensation(),
+    smearPct: s.smearPct,
+    minShare: mixRange.min,
+    maxShare: mixRange.max,
+    deviationStops: MIX_DEVIATION_LEGEND,
+    colorMode: appearance.colorMode,
+  });
+}
+
+function commandedRange(commanded: Float32Array): { min: number; max: number } {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const v of commanded) {
+    if (Number.isNaN(v)) continue;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  return Number.isFinite(min) ? { min, max } : { min: 0, max: 0 };
+}
+
+mixingResults.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>('[data-action="color-by-mix"]');
+  if (!button?.dataset.mode) return;
+  colorModeSelect.value = button.dataset.mode;
+  colorModeSelect.dispatchEvent(new Event('change'));
+});
+
 // ---- Print analysis: material limits for the support and collision checks ----
 
 for (const profile of MATERIAL_PROFILES) {
@@ -311,10 +429,17 @@ function applyAppearance(): void {
   applyToolpathAppearance();
 }
 
+/** The colour mode to draw with: the mix modes fall back to Material on a file without mix data. */
+function effectiveColorMode(): ColorMode {
+  const mode = appearance.colorMode as ColorMode;
+  return MIX_COLOR_MODES.includes(mode) && !currentResult?.mixing ? 'move-type' : mode;
+}
+
 function applyToolpathAppearance(): void {
+  renderMixing();
   if (!currentToolpath) return;
   currentToolpath.setMaterialColor(appearance.materialColor);
-  currentToolpath.setColorMode(appearance.colorMode as ColorMode);
+  currentToolpath.setColorMode(effectiveColorMode());
   currentToolpath.setRenderMode(appearance.renderMode as RenderMode);
   currentToolpath.setPointMarkerSize(appearance.markerSizePct / 100);
 }
@@ -1125,6 +1250,7 @@ async function loadFile(file: File): Promise<void> {
  */
 function showParsedResult(result: ParseResult, fresh: boolean): void {
   currentResult = result;
+  mixPrediction = null;
   currentReport = null;
   pendingSupport?.cancel();
   pendingSupport = null;
@@ -1144,6 +1270,28 @@ function showParsedResult(result: ParseResult, fresh: boolean): void {
   viewerScene.scene.add(currentToolpath.object);
   currentToolpath.setShowTravel(toggleTravel.checked);
   currentToolpath.setShowExtrusion(toggleExtrusion.checked);
+
+  // Mixing-extruder files: the file's own compensation and E/mm, and open on
+  // the mix colours when the user hasn't picked another colour mode.
+  const mixing = result.mixing;
+  mixRange = mixing ? commandedRange(mixing.commanded) : { min: 0, max: 0 };
+  if (fresh) {
+    mixingSettings.setFile(
+      mixing
+        ? {
+            compensation: mixing.delayCompensation,
+            ePerMm: mixing.ePerMm,
+            labels: [mixing.materials[0].label, mixing.materials[1].label],
+            names: [mixing.materials[0].name, mixing.materials[1].name],
+          }
+        : null,
+    );
+    if (mixing && appearance.colorMode === 'move-type') {
+      colorModeSelect.value = 'mix';
+      colorModeSelect.dispatchEvent(new Event('change'));
+    }
+  }
+  refreshMixing();
   applyToolpathAppearance();
 
   if (fresh) {

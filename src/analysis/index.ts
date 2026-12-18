@@ -29,3 +29,5 @@ export type {
 } from './types';
 export { computeTimeline, locateTime, moveEndTime, formatClock, DEFAULT_MOTION_SETTINGS } from './timing';
 export type { MotionSettings, MotionTimeline, TimelinePosition } from './timing';
+export { predictMix, MIX_OFF_THRESHOLD } from './mixing';
+export type { MixLagSettings, MixLagResult, MixLagStats } from './mixing';

@@ -1297,3 +1297,45 @@ select:focus-visible,
   gap: 0.35rem;
   width: 100%;
 }
+
+/* Details → Mixing: colour scales and colour-mode buttons. */
+.mix-scale {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin: 0.3rem 0 0.4rem;
+}
+
+.mix-scale-bar {
+  display: block;
+  height: 0.55rem;
+  border-radius: 2px;
+  border: 1px solid var(--border);
+}
+
+.mix-scale-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.mix-actions {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.mix-actions .panel-action.active {
+  border-color: var(--accent, var(--border-strong));
+  background: var(--surface-hover);
+}
+
+#mixing-settings input[type='text'] {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 0.2rem 0.4rem;
+}
