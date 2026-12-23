@@ -1,6 +1,6 @@
 import { tokenizeLine } from './tokenizer';
 import { createInitialState, type ParserState } from './state';
-import { subdivideArc } from './arcs';
+import { arcCenterOffset, subdivideArc } from './arcs';
 import { buildLayersFromComments, buildLayersFromZHeight } from './layers';
 import { collectMetadata, isLayerChangeComment, parseFeatureTypeComment } from './metadata';
 import { buildMixing } from './mixing';
@@ -256,7 +256,7 @@ function applyLinearMove(
   extrudes?: boolean,
 ): void {
   const { x, y, z, e } = resolveTarget(params, state);
-  const feedrate = params.F !== undefined ? params.F : state.feedrate;
+  const feedrate = params.F !== undefined ? params.F * state.unitsScale : state.feedrate;
   const extruding = extrudes ?? e > state.e + 1e-9;
 
   if (x !== state.x || y !== state.y || z !== state.z || extruding) {
@@ -293,9 +293,9 @@ function applyArcMove(
 ): void {
   const scale = state.unitsScale;
   const { x, y, z, e } = resolveTarget(params, state);
-  const i = (params.I ?? 0) * scale;
-  const j = (params.J ?? 0) * scale;
-  const feedrate = params.F !== undefined ? params.F : state.feedrate;
+  const scaled = (v: number | undefined) => (v === undefined ? undefined : v * scale);
+  const { i, j } = arcCenterOffset(state, { x, y }, { i: scaled(params.I), j: scaled(params.J), r: scaled(params.R) }, clockwise);
+  const feedrate = params.F !== undefined ? params.F * state.unitsScale : state.feedrate;
   const extruding = extrudes ?? e > state.e + 1e-9;
 
   const points = subdivideArc({
@@ -363,7 +363,8 @@ function computeExtrusionBounds(moves: Move[]): Bounds | undefined {
   let sawExtrusion = false;
 
   for (const m of moves) {
-    if (!m.extruding) continue;
+    // A prime or un-retract at a standstill (often at the park position) is not part of the print.
+    if (!m.extruding || (m.x0 === m.x1 && m.y0 === m.y1 && m.z0 === m.z1)) continue;
     sawExtrusion = true;
     min.x = Math.min(min.x, m.x0, m.x1);
     min.y = Math.min(min.y, m.y0, m.y1);

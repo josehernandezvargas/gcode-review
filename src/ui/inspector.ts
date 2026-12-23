@@ -31,6 +31,14 @@ export interface LineContext {
   moveStart: number;
   moveEnd: number;
   feature?: string;
+  /** Problems the analysis found on this line's moves. */
+  issues?: readonly LineIssue[];
+}
+
+export interface LineIssue {
+  /** IssueKind; picks the mark's colour in style.css. */
+  kind: string;
+  label: string;
 }
 
 export interface InspectorSource {
@@ -41,6 +49,8 @@ export interface InspectorSource {
   isEdited?(lineIndex: number): boolean;
   /** Line was added in the viewer (a stronger mark than edited). */
   isNew?(lineIndex: number): boolean;
+  /** Problems on this line, worst first; empty or absent leaves it unmarked. */
+  issues?(lineIndex: number): readonly LineIssue[];
 }
 
 export interface InspectorController {
@@ -50,6 +60,8 @@ export interface InspectorController {
   getCurrentLine(): number;
   /** Call after the panel is shown — a hidden list has no height to fill. */
   refresh(): void;
+  /** The issues of some lines changed: repaints the rows in view and the detail pane, without scrolling. */
+  issuesChanged(): void;
   /**
    * The source's lines changed in place (edited, inserted, removed): re-measure
    * and repaint without jumping to the top. `focusLine` becomes current.
@@ -96,6 +108,13 @@ function detailHtml(lineIndex: number, raw: string, ex: LineExplanation, ctx: Li
       `<span class="detail-title">${esc(ex.title)}</span></header>`,
   );
   parts.push(`<pre class="detail-code">${codeHtml(raw) || '&nbsp;'}</pre>`);
+  if (ctx.issues && ctx.issues.length > 0) {
+    parts.push(
+      `<ul class="detail-issues">${ctx.issues
+        .map((i) => `<li><span class="issue-swatch" data-kind="${esc(i.kind)}"></span>${esc(i.label)}</li>`)
+        .join('')}</ul>`,
+    );
+  }
   parts.push(`<p class="detail-description${ex.known ? '' : ' is-unknown'}">${esc(ex.description)}</p>`);
 
   if (ex.params.length > 0) {
@@ -170,8 +189,11 @@ export function initInspector(
     for (let i = from; i < to; i++) {
       const raw = source!.lines[i];
       const mark = source!.isNew?.(i) ? ' is-new' : source!.isEdited?.(i) ? ' is-edited' : '';
+      const issues = source!.issues?.(i) ?? [];
+      const issue =
+        issues.length > 0 ? ` data-kind="${esc(issues[0].kind)}" title="${esc(issues.map((x) => x.label).join('\n'))}"` : '';
       html.push(
-        `<div class="inspector-row${i === current ? ' is-current' : ''}${mark}" role="option" aria-selected="${i === current}" data-line="${i}" style="top:${i * ROW_HEIGHT}px">` +
+        `<div class="inspector-row${i === current ? ' is-current' : ''}${mark}${issue ? ' has-issue' : ''}"${issue} role="option" aria-selected="${i === current}" data-line="${i}" style="top:${i * ROW_HEIGHT}px">` +
           `<span class="ln" style="min-width:${gutterDigits + 1}ch">${i + 1}</span><span class="code">${codeHtml(raw)}</span></div>`,
       );
     }
@@ -317,6 +339,12 @@ export function initInspector(
     if (current >= 0) scrollToLine(current);
   }
 
+  function issuesChanged(): void {
+    if (!source) return;
+    renderRows(true);
+    renderDetail();
+  }
+
   renderDetail();
 
   return {
@@ -324,6 +352,7 @@ export function initInspector(
     setCurrentLine,
     getCurrentLine: () => current,
     refresh,
+    issuesChanged,
     linesChanged,
     refreshDetail: renderDetail,
   };

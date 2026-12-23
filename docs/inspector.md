@@ -1,6 +1,6 @@
 # G-code inspector
 
-Open it with the **Inspector** button in the controls bar, or press `I`.
+Open it with the **Inspector** button in the top bar, or press `I`.
 It stays open (or closed) across page loads.
 
 ## What it shows
@@ -11,6 +11,9 @@ It stays open (or closed) across page loads.
   200k+ lines scroll smoothly.
 - **Go to line** and **Find** (Enter = next match, Shift+Enter = previous).
   With the list focused, ↑/↓, Page Up/Down, Home and End step through lines.
+- **Lines with a problem** found by the checks have a small dot by the line
+  number and a faint tint, in the colour of the issue's marker in 3D. Hover the
+  line, or select it, to read what is wrong.
 - **What the selected line does**: the command's name and purpose, a table of
   its parameters and what each one means, and the effect worked out from the
   machine state the file has reached — start and end point, path length, arc
@@ -54,9 +57,9 @@ file is never overwritten.
   toolpath is drawn exactly as it stands once that line has run.
 - **Follow playback** (inspector footer): the list tracks the line that Play
   or the scrubber has reached.
-- **Highlight current line** (Settings): the segment(s) of the current line
+- **Highlight current line** (Settings → View): the segment(s) of the current line
   are drawn as a bright overlay that shows through the rest of the print.
-- **Camera follows tool** (Settings): the orbit centre glides along with the
+- **Camera follows tool** (Settings → View): the orbit centre glides along with the
   tool centre point during playback and stepping. You can still orbit and
   zoom while it follows.
 

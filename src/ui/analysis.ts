@@ -56,7 +56,7 @@ export function renderAnalysisPanel(container: HTMLElement, status: AnalysisStat
 function renderGroups(groups: IssueGroup[]): string {
   return groups
     .map((group) => {
-      const rows = group.issues.slice(0, ROWS_PER_GROUP).map(issueRow).join('');
+      const rows = group.issues.slice(0, ROWS_PER_GROUP).map((issue, i) => issueRow(issue, i)).join('');
       const hidden = group.count - Math.min(group.issues.length, ROWS_PER_GROUP);
       const more = hidden > 0 ? `<li class="issue-more">and ${hidden.toLocaleString()} more</li>` : '';
       return `
@@ -181,8 +181,28 @@ export function renderCollisionPanel(container: HTMLElement, status: CollisionSt
   container.innerHTML = `${renderGroups(report.groups)}${took}${truncated}`;
 }
 
-function issueRow(issue: Issue): string {
-  return `<li><button type="button" class="issue-row" data-layer="${issue.layerIndex}" data-move="${issue.moveIndex}">${escapeHtml(
+/**
+ * Dims the listed issues that are outside the slice on screen. `isShown` gets
+ * the issue's kind and its index in that group's `issues`.
+ */
+export function markShownIssues(container: HTMLElement, isShown: (kind: string, index: number) => boolean): void {
+  for (const row of container.querySelectorAll<HTMLElement>('.issue-row')) {
+    const kind = row.closest<HTMLElement>('.issue-group')?.dataset.kind ?? '';
+    const hidden = !isShown(kind, Number(row.dataset.index));
+    row.classList.toggle('is-outside', hidden);
+    row.title = hidden ? 'Not in the layers shown. Click to go there.' : 'Go to this layer and G-code line';
+  }
+}
+
+/** Number of problems next to a section title: hidden until a check has run, green 0 when it found none. */
+export function renderCount(badge: HTMLElement, count: number | null): void {
+  badge.hidden = count === null;
+  badge.textContent = count === null ? '' : count.toLocaleString();
+  badge.classList.toggle('is-clear', count === 0);
+}
+
+function issueRow(issue: Issue, index: number): string {
+  return `<li><button type="button" class="issue-row" data-index="${index}" data-layer="${issue.layerIndex}" data-move="${issue.moveIndex}">${escapeHtml(
     issue.message,
   )}</button></li>`;
 }

@@ -381,18 +381,19 @@ select:focus-visible,
   /* The canvas fills the whole stage; the inspector and details panels float
      over it as see-through overlays, so hiding both shows the model full size. */
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas:
+    'topbar'
     'stage'
-    'controls'
-    'settings';
+    'controls';
   --panel-opacity: 0.8; /* set from Settings → Appearance → Panel opacity */
   --panel-bg: color-mix(in srgb, var(--surface) calc(var(--panel-opacity) * 100%), transparent);
 }
 
-/* Shared look of the two overlay panels. */
+/* Shared look of the overlay panels. */
 #inspector,
-#sidebar {
+#sidebar,
+#settings-panel {
   position: relative;
   z-index: 2;
   margin: 0.6rem;
@@ -402,11 +403,6 @@ select:focus-visible,
   box-shadow: var(--overlay-shadow);
   /* Insets (code list, detail boxes, issue rows) tint rather than cover. */
   --surface-sunken: var(--overlay-inset);
-}
-
-#inspector[hidden],
-#sidebar[hidden] {
-  display: none;
 }
 
 .overlay-header {
@@ -433,32 +429,67 @@ select:focus-visible,
   display: block;
 }
 
-/* View presets and the measure tool float over the top centre of the canvas, clear of both panels. */
-#view-toolbar {
-  grid-area: stage;
-  align-self: start;
-  justify-self: center;
-  z-index: 3;
+/* ---- Top bar: file, view, panels ---------------------------------------------- */
+
+#topbar {
+  grid-area: topbar;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  display: flex;
-  gap: 0.25rem;
-  margin: 0.6rem;
-  padding: 0.25rem;
+  gap: 0.5rem 1rem;
+  padding: 0.45rem 0.75rem;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: var(--shadow);
+  border-bottom: 1px solid var(--border);
 }
 
-#view-toolbar button {
+.topbar-file {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.topbar-panels {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.25rem;
+}
+
+#topbar button {
   padding: 0.25rem 0.55rem;
   font-size: 0.8rem;
 }
 
-#view-toolbar button[aria-pressed='true'] {
+#topbar button[aria-pressed='true'] {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-contrast);
+}
+
+#view-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+@media (max-width: 900px) {
+  #topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  #view-toolbar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    flex-wrap: wrap;
+  }
 }
 
 .toolbar-divider {
@@ -490,7 +521,7 @@ select:focus-visible,
   align-self: start;
   justify-self: center;
   z-index: 3;
-  margin-top: 3.4rem;
+  margin-top: 0.6rem;
   padding: 0.3rem 0.7rem;
   font-size: 0.78rem;
   color: var(--accent-contrast);
@@ -564,20 +595,95 @@ select:focus-visible,
   cursor: crosshair;
 }
 
-#sidebar {
+#sidebar,
+#settings-panel {
   grid-area: stage;
   justify-self: end;
   align-self: start;
-  width: 260px;
+  width: 300px;
+  max-width: calc(100vw - 1.2rem);
   max-height: calc(100% - 1.2rem);
-  padding: 1rem;
+  padding: 0.75rem 0.9rem;
   overflow-y: auto;
 }
 
-#load-new {
-  width: 100%;
-  margin-bottom: 1rem;
-  padding: 0.5rem;
+#settings-panel {
+  width: 340px;
+  font-size: 0.8rem;
+}
+
+/* ---- Collapsible sections (Details and Settings) ------------------------------- */
+
+.section {
+  border-top: 1px solid var(--border);
+}
+
+.section > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.55rem 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.section > summary::before {
+  content: '';
+  width: 0.35rem;
+  height: 0.35rem;
+  margin: 0 0.2rem 0 0.1rem;
+  border-right: 1.5px solid var(--text-muted);
+  border-bottom: 1.5px solid var(--text-muted);
+  transform: rotate(-45deg);
+  transition: transform 0.12s;
+}
+
+.section[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.section > summary:hover {
+  color: var(--accent);
+}
+
+.section > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+.section-body {
+  padding-bottom: 0.8rem;
+}
+
+.section-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.count-badge {
+  margin-left: auto;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--danger);
+  border: 1px solid currentColor;
+}
+
+.count-badge.is-clear {
+  color: var(--success);
 }
 
 .sidebar-warning {
@@ -590,54 +696,35 @@ select:focus-visible,
   font-size: 0.8rem;
 }
 
+.stats {
+  margin: 0;
+}
+
 .stats .stat {
-  margin-bottom: 0.75rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.3rem;
+  font-size: 0.78rem;
 }
 
 .stats dt {
-  font-size: 0.75rem;
-  text-transform: uppercase;
+  flex: none;
   color: var(--text-muted);
 }
 
 .stats dd {
   margin: 0;
-  font-size: 1rem;
-  overflow-wrap: anywhere; /* long file names wrap instead of running off the sidebar */
-}
-
-.stats.compact .stat {
-  margin-bottom: 0.4rem;
-}
-
-.stats.compact dd {
-  font-size: 0.85rem;
+  text-align: right;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere; /* long values wrap instead of running off the panel */
+}
+
+.stats.compact {
+  margin: 0.4rem 0;
 }
 
 /* ---- Sidebar panels (measure, analysis) -------------------------------------- */
-
-.panel {
-  margin-top: 1.25rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--border);
-}
-
-.panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: 0.5rem;
-}
-
-.panel-header h2 {
-  margin: 0;
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-}
 
 .panel button {
   padding: 0.2rem 0.5rem;
@@ -723,14 +810,14 @@ select:focus-visible,
 }
 
 /* Matches ISSUE_COLORS in src/render/colors.ts (the 3D markers). */
-.issue-swatch[data-kind='out-of-volume'] { --issue-color: #ff3b30; }
-.issue-swatch[data-kind='below-plate'] { --issue-color: #ff9500; }
-.issue-swatch[data-kind='travel-collision'] { --issue-color: #ff00aa; }
-.issue-swatch[data-kind='steep-overhang'] { --issue-color: #ff7a1a; }
-.issue-swatch[data-kind='long-bridge'] { --issue-color: #d63fd0; }
-.issue-swatch[data-kind='unsupported'] { --issue-color: #ff2d2d; }
-.issue-swatch[data-kind='nozzle-collision'] { --issue-color: #9b5cff; }
-.issue-swatch[data-kind='path-crossing'] { --issue-color: #00c2a8; }
+[data-kind='out-of-volume'] { --issue-color: #ff3b30; }
+[data-kind='below-plate'] { --issue-color: #ff9500; }
+[data-kind='travel-collision'] { --issue-color: #ff00aa; }
+[data-kind='steep-overhang'] { --issue-color: #ff7a1a; }
+[data-kind='long-bridge'] { --issue-color: #d63fd0; }
+[data-kind='unsupported'] { --issue-color: #ff2d2d; }
+[data-kind='nozzle-collision'] { --issue-color: #9b5cff; }
+[data-kind='path-crossing'] { --issue-color: #00c2a8; }
 
 .support-legend {
   list-style: none;
@@ -764,12 +851,12 @@ select:focus-visible,
   max-width: 7.5rem;
 }
 
-#material-settings input[type='number'] {
-  width: 4.5rem;
-}
-
 #material-settings input.edited {
   border-color: var(--accent);
+}
+
+.panel .issue-row.is-outside {
+  opacity: 0.45;
 }
 
 .issue-more {
@@ -785,48 +872,52 @@ select:focus-visible,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem 0.9rem;
-  padding: 0.75rem 1rem;
+  gap: 0.5rem 1.25rem;
+  padding: 0.55rem 0.75rem;
   background: var(--surface);
   border-top: 1px solid var(--border);
 }
 
+.control-group {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.control-scrub {
+  flex: 1;
+  min-width: min(100%, 420px);
+}
+
+/* Fixed width: Play and Pause must not shift the row. */
+#play-pause {
+  width: 4.2rem;
+}
+
 #layer-scrubber {
   flex: 1;
-  min-width: 160px;
+  min-width: 80px;
 }
 
 #layer-label {
-  font-size: 0.85rem;
-  font-variant-numeric: tabular-nums;
+  min-width: 8.5rem;
   white-space: nowrap;
 }
 
 #controls label {
-  font-size: 0.85rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.82rem;
   white-space: nowrap;
+}
+
+#color-mode {
+  max-width: 11rem;
 }
 
 #scrub-mode {
   display: flex;
-  gap: 0.5rem;
-  font-size: 0.85rem;
-}
-
-#settings-panel {
-  grid-area: settings;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem 1.5rem;
-  padding: 0.75rem 1rem;
-  background: var(--surface-sunken);
-  border-top: 1px solid var(--border);
-  font-size: 0.85rem;
-}
-
-#settings-panel label {
-  display: flex;
-  align-items: center;
   gap: 0.5rem;
 }
 
@@ -837,33 +928,51 @@ select:focus-visible,
   white-space: nowrap;
 }
 
-#layer-from-label {
-  min-width: 2.5em;
-  font-variant-numeric: tabular-nums;
-}
-
-.settings-group {
-  flex-basis: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1.25rem;
-  margin: 0;
-  padding: 0.5rem 0.75rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-
-.settings-group legend {
-  padding: 0 0.35rem;
+/* Settings rows: name on the left, control filling the middle, number on the right. */
+#settings-panel h3 {
+  margin: 0.8rem 0 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 600;
   color: var(--text-muted);
 }
 
-.settings-group label {
+#settings-panel label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 1.9rem;
+}
+
+#settings-panel label:not(.check)::first-line {
   white-space: nowrap;
 }
 
-.settings-group input[type='color'] {
+#settings-panel label > select,
+#settings-panel label > input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  margin-left: auto;
+  max-width: 11.5rem;
+}
+
+#settings-panel label > input[type='range'] {
+  flex: 1;
+  min-width: 60px;
+  max-width: 7.4rem;
+  margin-left: auto;
+}
+
+#settings-panel label > input[type='number']:first-of-type {
+  margin-left: auto;
+}
+
+#settings-panel select {
+  padding: 0.2rem 0.4rem;
+  font-size: 0.8rem;
+}
+
+#settings-panel input[type='color'] {
+  flex: none;
   width: 2.1rem;
   height: 1.5rem;
   padding: 0 0.1rem;
@@ -873,24 +982,71 @@ select:focus-visible,
   cursor: pointer;
 }
 
-.settings-group [hidden] {
-  display: none;
-}
-
-.range-value {
-  min-width: 3.2em;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-
-.settings-group input[type='number'] {
-  width: 5.5em;
+#settings-panel input[type='number'],
+#settings-panel input[type='text'] {
   font: inherit;
   color: var(--text);
   background: var(--surface-raised);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 0.2rem 0.4rem;
+}
+
+#settings-panel input[type='number'] {
+  width: 4.6rem;
+}
+
+#settings-panel .section-body > button {
+  margin-top: 0.4rem;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.75rem;
+}
+
+.setting-hint {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The number beside a slider: click it to type (src/ui/slider-value.ts). */
+button.range-value {
+  flex: none;
+  min-width: 4.4rem;
+  padding: 0.1rem 0.35rem;
+  text-align: right;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: none;
+  border: 1px solid transparent;
+  border-bottom-color: var(--border-strong);
+  border-radius: 4px;
+  cursor: text;
+}
+
+button.range-value:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.range-input,
+#settings-panel label > input.range-input {
+  flex: none;
+  width: 4.4rem;
+  max-width: none;
+  margin: 0;
+  padding: 0.1rem 0.35rem;
+  text-align: right;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  outline: none;
+}
+
+#controls .range-input {
+  width: 8.5rem;
 }
 
 #controls button[aria-pressed='true'] {
@@ -1049,7 +1205,7 @@ select:focus-visible,
 
 .inspector-row .ln {
   display: inline-block;
-  padding: 0 0.6rem 0 0.4rem;
+  padding: 0 0.6rem 0 0.65rem;
   text-align: right;
   color: var(--code-meta);
   user-select: none;
@@ -1214,6 +1370,28 @@ select:focus-visible,
   gap: 0.35rem;
 }
 
+/* A line with a problem: a small dot in the gutter and a faint wash, in the marker's colour. */
+.inspector-row.has-issue:not(.is-current) {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--issue-color) 12%, transparent), transparent 60%);
+}
+
+.inspector-row.has-issue .ln::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  left: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--issue-color);
+}
+
+.detail-issues {
+  margin: 0 0 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
 /* ---- Inspector: editing ---------------------------------------------------------- */
 
 .inspector-row.is-edited .ln {
@@ -1329,13 +1507,4 @@ select:focus-visible,
 .mix-actions .panel-action.active {
   border-color: var(--accent, var(--border-strong));
   background: var(--surface-hover);
-}
-
-#mixing-settings input[type='text'] {
-  font: inherit;
-  color: var(--text);
-  background: var(--surface-raised);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  padding: 0.2rem 0.4rem;
 }

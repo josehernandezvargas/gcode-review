@@ -3,6 +3,8 @@ import { CUSTOM_MATERIAL_ID, defaultAppearance, sanitizeAppearance, type Appeara
 
 const lists: AppearanceOptionLists = {
   colorModes: ['move-type', 'speed'],
+  cornerStyles: ['round', 'bulge'],
+  defaultCornerBulgePct: 25,
   renderModes: ['tubes', 'lines'],
   backgrounds: ['theme', 'gradient', 'solid'],
   materials: [
@@ -54,5 +56,13 @@ describe('sanitizeAppearance', () => {
       materialColor: '#123456',
     });
     expect(sanitizeAppearance({ materialId: CUSTOM_MATERIAL_ID, materialColor: 'blue' }, lists).materialId).toBe('pla-orange');
+  });
+
+  it('keeps a known corner style and a bulge within range', () => {
+    expect(sanitizeAppearance({ cornerStyle: 'bulge', cornerBulgePct: 60 }, lists)).toMatchObject({
+      cornerStyle: 'bulge',
+      cornerBulgePct: 60,
+    });
+    expect(sanitizeAppearance({ cornerStyle: 'star', cornerBulgePct: 400 }, lists)).toMatchObject({ cornerStyle: 'round', cornerBulgePct: 25 });
   });
 });

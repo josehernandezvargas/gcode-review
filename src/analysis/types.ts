@@ -19,6 +19,18 @@ export interface Issue {
   /** Where the problem is, in G-code mm space. */
   point: Vec3;
   message: string;
+  /**
+   * For a problem area spanning several layers: where it is on each of them,
+   * in move order. Lets the marker follow the slice being looked at instead
+   * of sitting at the worst point only. Absent when there is just `point`.
+   */
+  spots?: IssueSpot[];
+}
+
+export interface IssueSpot {
+  moveIndex: number;
+  layerIndex: number;
+  point: Vec3;
 }
 
 export interface IssueGroup {
@@ -28,6 +40,8 @@ export interface IssueGroup {
   count: number;
   /** Bounded sample, in file order, for display and scene markers. */
   issues: Issue[];
+  /** Every move with this problem (not bounded like `issues`), ascending: marks the G-code lines. */
+  moves: Uint32Array;
 }
 
 export interface AnalysisSummary {

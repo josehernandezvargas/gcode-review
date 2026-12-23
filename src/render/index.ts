@@ -1,8 +1,8 @@
 export { createViewerScene } from './scene';
 export type { ViewerScene, BuildVolumeOptions, ViewPreset, Projection, ViewerCamera, BackgroundMode } from './scene';
 export { BACKGROUND_MODES } from './scene';
-export { buildToolpath, DEFAULT_EXTRUSION_WIDTH, DEFAULT_LAYER_HEIGHT, COLOR_MODES, MIX_COLOR_MODES, RENDER_MODES } from './toolpath';
-export type { Toolpath, ColorMode, RenderMode, LayerCount, MixColorData } from './toolpath';
+export { buildToolpath, DEFAULT_EXTRUSION_WIDTH, DEFAULT_LAYER_HEIGHT, COLOR_MODES, MIX_COLOR_MODES, RENDER_MODES, CORNER_STYLES } from './toolpath';
+export type { Toolpath, ColorMode, RenderMode, CornerStyle, LayerCount, MixColorData } from './toolpath';
 export {
   MACHINE_PRESETS,
   FIT_TO_MODEL_ID,
@@ -23,7 +23,8 @@ export {
 } from './scale';
 export type { ScaleProfile, SliderRange } from './scale';
 export { createBoundingBoxHelper, createIssueMarkers } from './annotations';
-export type { Annotation } from './annotations';
+export type { Annotation, IssueMarkers } from './annotations';
+export { DEFAULT_CORNER_BULGE } from './bulge';
 export { createMeasureTool } from './measure';
 export type { MeasureTool, MeasureState, MeasureResult } from './measure';
 export {

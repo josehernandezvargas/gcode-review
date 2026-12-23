@@ -7,14 +7,15 @@ export type { PlaybackElements, PlaybackController, PlaybackPosition, PlaybackTi
 export { EXAMPLE_FILES, loadExampleFile } from './examples';
 export type { ExampleFile } from './examples';
 export { renderMeasurePanel } from './measure';
-export { renderAnalysisPanel, renderSupportPanel, renderCollisionPanel } from './analysis';
+export { initSliderValues, makeEditable, parseTypedNumber } from './slider-value';
+export { renderAnalysisPanel, renderSupportPanel, renderCollisionPanel, markShownIssues, renderCount } from './analysis';
 export type { AnalysisStatus, SupportStatus, CollisionStatus } from './analysis';
 export { initMaterialSettings } from './material-settings';
 export type { MaterialSettingsController, MaterialSettingsElements } from './material-settings';
 export { initThemeToggle, resolveInitialTheme } from './theme';
 export type { ThemeController } from './theme';
 export { initInspector } from './inspector';
-export type { InspectorController, InspectorElements, InspectorSource, LineContext } from './inspector';
+export type { InspectorController, InspectorElements, InspectorSource, LineContext, LineIssue } from './inspector';
 export { loadViewOptions, saveViewOptions, DEFAULT_VIEW_OPTIONS } from './view-options';
 export type { ViewOptions } from './view-options';
 export { initLineEditor } from './editor';

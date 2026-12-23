@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Move } from '../parser';
+import { RING_COUNT } from './bulge';
 
 /**
  * Instanced capsule ("round-capped tube") rendering for extrusion moves.
@@ -39,6 +40,11 @@ export interface TubeMesh {
   materials: THREE.Material[];
   /** Cheap: rewrites two floats per instance, no matrix recomposition. */
   setBeadSize(widthRadius: number, heightRadius: number): void;
+  /**
+   * Bulged corners: a width multiplier per ring per instance (see bulge.ts),
+   * or null for a constant-width bead. The extra rings are only drawn while on.
+   */
+  setProfile(profile: ArrayLike<number> | null): void;
   /** Rewrites one instance to a different segment (used for the partly drawn move during playback). */
   setMove(index: number, move: Move): void;
   dispose(): void;
@@ -79,8 +85,56 @@ function createTemplateGeometry(quality: TubeQuality): THREE.BufferGeometry {
   return geometry;
 }
 
+/**
+ * Same capsule with RING_COUNT rings along the body instead of two, evenly
+ * spaced over y = -0.5…0.5; the shader reads the ring number back from y and
+ * puts the ring where bulge.ts wants it.
+ */
+function createRingedTemplateGeometry(quality: TubeQuality): THREE.BufferGeometry {
+  const points: THREE.Vector2[] = [];
+  const arc = quality.capSegments * 2;
+  for (let i = 0; i < arc; i++) {
+    const angle = (-Math.PI / 2) * (1 - i / arc);
+    points.push(new THREE.Vector2(Math.max(Math.cos(angle), 0), -0.5 + Math.sin(angle)));
+  }
+  for (let r = 0; r < RING_COUNT; r++) points.push(new THREE.Vector2(1, -0.5 + r / (RING_COUNT - 1)));
+  for (let i = 1; i <= arc; i++) {
+    const angle = ((Math.PI / 2) * i) / arc;
+    points.push(new THREE.Vector2(Math.max(Math.cos(angle), 0), 0.5 + Math.sin(angle)));
+  }
+  const geometry = new THREE.LatheGeometry(points, quality.radialSegments);
+  const white = new Float32Array(geometry.getAttribute('position').count * 3).fill(1);
+  geometry.setAttribute('color', new THREE.BufferAttribute(white, 3));
+  return geometry;
+}
+
 const TUBE_VERTEX_DECLARATIONS = /* glsl */ `
 attribute vec3 aTube; // x = width radius, y = height radius, z = half the segment length
+#ifdef TUBE_BULGE
+attribute vec3 aRingsA; // width multipliers of rings 0-2
+attribute vec3 aRingsB; // and 3-5
+#endif
+
+// Width radius at this vertex, and its position along the segment.
+vec2 tubeRadiusAndY() {
+  float capSign = position.y >= 0.0 ? 1.0 : -1.0;
+#ifdef TUBE_BULGE
+  float ring = clamp(floor((position.y + 0.5) * 5.0 + 0.5), 0.0, 5.0);
+  // Ring positions: keep in step with ringPositions() in bulge.ts.
+  float len = 2.0 * aTube.z;
+  float inner = min(aTube.x, len * 0.25);
+  float outer = min(aTube.x * 1.5, len * 0.5);
+  float s = ring < 0.5 ? 0.0 : ring < 1.5 ? inner : ring < 2.5 ? outer
+    : ring < 3.5 ? len - outer : ring < 4.5 ? len - inner : len;
+  float widen = ring < 0.5 ? aRingsA.x : ring < 1.5 ? aRingsA.y : ring < 2.5 ? aRingsA.z
+    : ring < 3.5 ? aRingsB.x : ring < 4.5 ? aRingsB.y : aRingsB.z;
+  float radius = aTube.x * widen;
+  float cap = abs(position.y) > 0.5 ? position.y - capSign * 0.5 : 0.0;
+  return vec2(radius, s - aTube.z + cap * radius);
+#else
+  return vec2(aTube.x, (position.y - capSign * 0.5) * aTube.x + capSign * aTube.z);
+#endif
+}
 `;
 
 /**
@@ -94,20 +148,17 @@ attribute vec3 aTube; // x = width radius, y = height radius, z = half the segme
  * the +/-0.5 boundary and land on the cylinder ends either way.
  */
 const TUBE_VERTEX_TRANSFORM = /* glsl */ `
-float capSign = position.y >= 0.0 ? 1.0 : -1.0;
-vec3 transformed = vec3(
-  position.x * aTube.x,
-  (position.y - capSign * 0.5) * aTube.x + capSign * aTube.z,
-  position.z * aTube.y
-);
+vec2 tubeAt = tubeRadiusAndY();
+vec3 transformed = vec3(position.x * tubeAt.x, tubeAt.y, position.z * aTube.y);
 `;
 
 // A non-uniform scale needs the inverse transpose on normals, or the lighting
 // reads as a round bead however flat the cross-section actually is.
 const TUBE_NORMAL_TRANSFORM = /* glsl */ `
+float normalRadius = max(tubeRadiusAndY().x, 1e-6);
 vec3 objectNormal = normalize(vec3(
-  normal.x / max(aTube.x, 1e-6),
-  normal.y / max(aTube.x, 1e-6),
+  normal.x / normalRadius,
+  normal.y / normalRadius,
   normal.z / max(aTube.y, 1e-6)
 ));
 `;
@@ -130,14 +181,14 @@ function createTubeMaterial(): THREE.MeshStandardMaterial {
     metalness: 0.05,
     vertexColors: true,
   });
-  patchTubeShader(material, 'gcode-capsule-tube-v2');
+  patchTubeShader(material, 'gcode-capsule-tube-v3');
   return material;
 }
 
 /** Unlit variant for the flat style. MeshBasicMaterial skips the normal chunk unless env-mapped, so only the position patch matters. */
 function createFlatTubeMaterial(): THREE.MeshBasicMaterial {
   const material = new THREE.MeshBasicMaterial({ vertexColors: true });
-  patchTubeShader(material, 'gcode-capsule-tube-flat-v1');
+  patchTubeShader(material, 'gcode-capsule-tube-flat-v2');
   return material;
 }
 
@@ -159,7 +210,8 @@ function computeCrossSectionBasis(direction: THREE.Vector3, right: THREE.Vector3
 
 /** Builds one capsule instance per move. Radii are half the bead width/height, in mm. */
 export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius: number): TubeMesh {
-  const geometry = createTemplateGeometry(qualityFor(moves.length));
+  const quality = qualityFor(moves.length);
+  const geometry = createTemplateGeometry(quality);
   const material = createTubeMaterial();
   const flatMaterial = createFlatTubeMaterial();
   const instanceCount = Math.max(1, moves.length);
@@ -245,8 +297,45 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
     mesh.material = next;
   }
 
+  let ringed: { geometry: THREE.BufferGeometry; a: THREE.InstancedBufferAttribute; b: THREE.InstancedBufferAttribute } | null = null;
+
+  function setProfile(profile: ArrayLike<number> | null): void {
+    if (profile && !ringed) {
+      const ringedGeometry = createRingedTemplateGeometry(quality);
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(instanceCount * 3).fill(1), 3);
+      const b = new THREE.InstancedBufferAttribute(new Float32Array(instanceCount * 3).fill(1), 3);
+      ringedGeometry.setAttribute('aTube', tubeAttribute);
+      ringedGeometry.setAttribute('aRingsA', a);
+      ringedGeometry.setAttribute('aRingsB', b);
+      ringed = { geometry: ringedGeometry, a, b };
+    }
+    if (profile && ringed) {
+      const a = ringed.a.array as Float32Array;
+      const b = ringed.b.array as Float32Array;
+      for (let i = 0; i < moves.length; i++) {
+        for (let r = 0; r < 3; r++) {
+          a[i * 3 + r] = profile[i * RING_COUNT + r];
+          b[i * 3 + r] = profile[i * RING_COUNT + r + 3];
+        }
+      }
+      ringed.a.needsUpdate = true;
+      ringed.b.needsUpdate = true;
+    }
+    const on = profile !== null;
+    if (on === (mesh.geometry !== geometry)) return;
+    mesh.geometry = on ? ringed!.geometry : geometry;
+    for (const m of [material, flatMaterial]) {
+      m.defines = { ...m.defines };
+      if (on) m.defines.TUBE_BULGE = '';
+      else delete m.defines.TUBE_BULGE;
+      m.needsUpdate = true;
+    }
+  }
+
   function dispose(): void {
     geometry.dispose();
+    ringed?.geometry.dispose();
+    mesh.dispose();
     material.dispose();
     flatMaterial.dispose();
   }
@@ -258,5 +347,5 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
     tubeAttribute.needsUpdate = true;
   }
 
-  return { mesh, setStyle, materials: [material, flatMaterial], setBeadSize, setMove, dispose };
+  return { mesh, setStyle, materials: [material, flatMaterial], setBeadSize, setProfile, setMove, dispose };
 }

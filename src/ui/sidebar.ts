@@ -26,7 +26,6 @@ export interface SidebarOptions {
  */
 export function renderSidebar(
   container: HTMLElement,
-  fileName: string,
   result: ParseResult,
   options: SidebarOptions = {},
 ): void {
@@ -41,7 +40,6 @@ export function renderSidebar(
   };
 
   const rows: string[] = [
-    row('File', fileName),
     row('Layers', String(layers.length)),
     row('Bounding box', `${fmt(size.x)} x ${fmt(size.y)} x ${fmt(size.z)} mm`),
   ];

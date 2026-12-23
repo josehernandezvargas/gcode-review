@@ -15,6 +15,10 @@ export type LabelSizingMode = 'world' | 'screen';
 export interface AppearanceSettings {
   colorMode: string;
   renderMode: string;
+  /** How beads turn corners: `round` or `bulge`. */
+  cornerStyle: string;
+  /** Extra width at a 180° turn for `bulge`, % of the bead width. */
+  cornerBulgePct: number;
   /** A material preset id, or 'custom' for `materialColor`. */
   materialId: string;
   /** CSS hex colour used when `materialId` is 'custom' (and kept in step with the chosen preset). */
@@ -37,6 +41,9 @@ export const CUSTOM_MATERIAL_ID = 'custom';
 export interface AppearanceOptionLists {
   colorModes: readonly string[];
   renderModes: readonly string[];
+  cornerStyles: readonly string[];
+  /** Starting corner bulge, % (the default lives with the geometry in src/render/bulge.ts). */
+  defaultCornerBulgePct: number;
   backgrounds: readonly string[];
   materials: ReadonlyArray<{ id: string; name: string; color: string }>;
   /** Starting colour for the solid background (colours live in src/render/colors.ts). */
@@ -46,6 +53,11 @@ export interface AppearanceOptionLists {
 export interface AppearanceElements {
   colorMode: HTMLSelectElement;
   renderMode: HTMLSelectElement;
+  cornerStyle: HTMLSelectElement;
+  cornerBulge: HTMLInputElement;
+  cornerBulgeLabel: HTMLElement;
+  /** Shown only while corners bulge. */
+  cornerBulgeRow: HTMLElement;
   materialPreset: HTMLSelectElement;
   materialColor: HTMLInputElement;
   background: HTMLSelectElement;
@@ -53,6 +65,8 @@ export interface AppearanceElements {
   labelSizing: HTMLSelectElement;
   labelPx: HTMLInputElement;
   labelPxLabel: HTMLElement;
+  /** Shown only for fixed-size labels. */
+  labelPxRow: HTMLElement;
   segmentSize: HTMLInputElement;
   segmentSizeLabel: HTMLElement;
   markerSize: HTMLInputElement;
@@ -69,6 +83,8 @@ export function defaultAppearance(lists: AppearanceOptionLists): AppearanceSetti
   return {
     colorMode: lists.colorModes[0],
     renderMode: lists.renderModes[0],
+    cornerStyle: lists.cornerStyles[0],
+    cornerBulgePct: lists.defaultCornerBulgePct,
     materialId: lists.materials[0].id,
     materialColor: lists.materials[0].color,
     background: lists.backgrounds[0],
@@ -94,6 +110,8 @@ export function sanitizeAppearance(stored: unknown, lists: AppearanceOptionLists
 
   if (oneOf(s.colorMode, lists.colorModes)) settings.colorMode = s.colorMode;
   if (oneOf(s.renderMode, lists.renderModes)) settings.renderMode = s.renderMode;
+  if (oneOf(s.cornerStyle, lists.cornerStyles)) settings.cornerStyle = s.cornerStyle;
+  if (inRange(s.cornerBulgePct, 0, 100)) settings.cornerBulgePct = s.cornerBulgePct;
   if (oneOf(s.background, lists.backgrounds)) settings.background = s.background;
   if (isHex(s.backgroundColor)) settings.backgroundColor = s.backgroundColor;
   if (oneOf(s.labelSizing, ['world', 'screen'])) settings.labelSizing = s.labelSizing as LabelSizingMode;
@@ -154,6 +172,10 @@ export function initAppearanceSettings(
   function render(): void {
     el.colorMode.value = settings.colorMode;
     el.renderMode.value = settings.renderMode;
+    el.cornerStyle.value = settings.cornerStyle;
+    el.cornerBulge.value = String(settings.cornerBulgePct);
+    el.cornerBulgeLabel.textContent = `${settings.cornerBulgePct}%`;
+    el.cornerBulgeRow.hidden = settings.cornerStyle !== 'bulge';
     el.materialPreset.value = settings.materialId;
     el.materialColor.value = settings.materialColor;
     el.background.value = settings.background;
@@ -163,8 +185,7 @@ export function initAppearanceSettings(
     el.labelPx.value = String(settings.labelPx);
     el.labelPxLabel.textContent = `${settings.labelPx} px`;
     // The pixel size only means something in fixed-size mode.
-    el.labelPx.hidden = settings.labelSizing !== 'screen';
-    el.labelPxLabel.hidden = settings.labelSizing !== 'screen';
+    el.labelPxRow.hidden = settings.labelSizing !== 'screen';
     el.segmentSize.value = String(settings.segmentSizePct);
     el.segmentSizeLabel.textContent = `${settings.segmentSizePct}%`;
     el.markerSize.value = String(settings.markerSizePct);
@@ -182,6 +203,8 @@ export function initAppearanceSettings(
 
   el.colorMode.addEventListener('change', () => update({ colorMode: el.colorMode.value }));
   el.renderMode.addEventListener('change', () => update({ renderMode: el.renderMode.value }));
+  el.cornerStyle.addEventListener('change', () => update({ cornerStyle: el.cornerStyle.value }));
+  el.cornerBulge.addEventListener('input', () => update({ cornerBulgePct: Number(el.cornerBulge.value) }));
   el.materialPreset.addEventListener('change', () => {
     const preset = lists.materials.find((m) => m.id === el.materialPreset.value);
     update(preset ? { materialId: preset.id, materialColor: preset.color } : { materialId: CUSTOM_MATERIAL_ID });

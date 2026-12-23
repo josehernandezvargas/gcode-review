@@ -15,6 +15,7 @@ import {
   toolToColor,
 } from './colors';
 import { DESKTOP_PROFILE, type ScaleProfile } from './scale';
+import { bulgeProfile, partialProfile, RING_COUNT } from './bulge';
 import { createTubeMesh, type TubeMesh, type TubeStyle } from './tubes';
 
 /**
@@ -63,6 +64,10 @@ export interface MixColorData {
   colorA: string;
   colorB: string;
 }
+/** How beads look where the path turns: constant width, or Rhino_PyWorkshop's `bulge` corner (see bulge.ts). */
+export type CornerStyle = 'round' | 'bulge';
+export const CORNER_STYLES: readonly CornerStyle[] = ['round', 'bulge'];
+
 /** `tubes` is the lit, solid bead; `flat`, `wireframe` and `xray` are tube variants; `lines` is 1px lines. */
 export type RenderMode = 'tubes' | 'flat' | 'wireframe' | 'xray' | 'lines';
 export const RENDER_MODES: readonly RenderMode[] = ['tubes', 'flat', 'wireframe', 'xray', 'lines'];
@@ -94,6 +99,8 @@ export interface Toolpath {
   /** Extrusion colour for the `move-type` ("Material") colour mode, any CSS colour. */
   setMaterialColor(color: string): void;
   setRenderMode(mode: RenderMode): void;
+  /** Corner style of the tubes, and for `bulge` the extra width at a 180° turn as a share of the bead width. */
+  setCorners(style: CornerStyle, bulge: number): void;
   /** Horizontal bead width (nozzle diameter) — the tube's cross-section is wider than it is tall. */
   setExtrusionWidth(width: number): void;
   /** Vertical bead height (layer height) — the tube's cross-section is wider than it is tall. */
@@ -236,18 +243,18 @@ function applyLineColors(
   colorAttr.needsUpdate = true;
 }
 
-function applyTubeColors(
-  mesh: THREE.InstancedMesh,
-  moves: Move[],
-  mode: ColorMode,
-  fallback: THREE.Color,
-  ctx: ColorContext,
-): void {
-  const tmp = new THREE.Color();
-  for (let i = 0; i < moves.length; i++) {
-    mesh.setColorAt(i, resolveMoveColor(moves[i], i, mode, fallback, ctx, tmp));
+/** Tubes take the colours already worked out for the lines, one per move. */
+function copyColorsToTubes(mesh: THREE.InstancedMesh, lines: THREE.BufferGeometry, count: number): void {
+  if (count === 0) return;
+  if (!mesh.instanceColor) mesh.setColorAt(0, new THREE.Color());
+  const from = lines.getAttribute('color').array;
+  const to = mesh.instanceColor!.array;
+  for (let i = 0; i < count; i++) {
+    to[i * 3] = from[i * 6];
+    to[i * 3 + 1] = from[i * 6 + 1];
+    to[i * 3 + 2] = from[i * 6 + 2];
   }
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.instanceColor!.needsUpdate = true;
 }
 
 function computeLayerCounts(layers: Layer[], moves: Move[]): LayerCount[] {
@@ -377,7 +384,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   let extrusionWidth = profile.beadWidth.default;
   let layerHeight = profile.layerHeight.default;
   const extrusionTubes: TubeMesh = createTubeMesh(extrudeMoves, extrusionWidth / 2, layerHeight / 2);
-  applyTubeColors(extrusionTubes.mesh, extrudeMoves, 'move-type', materialColor, extrudeCtx);
+  copyColorsToTubes(extrusionTubes.mesh, extrusionGeometry, extrudeMoves.length);
   extrusionTubes.mesh.frustumCulled = false;
   extrusionTubes.mesh.visible = false;
 
@@ -505,6 +512,10 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
 
     if (m.extruding) {
       partialTube.setMove(0, { ...m, x1: x, y1: y, z1: z });
+      if (cornerProfile) {
+        const length = Math.hypot(m.x1 - m.x0, m.y1 - m.y0, m.z1 - m.z0);
+        partialTube.setProfile(partialProfile(cornerProfile, subsetIndex * RING_COUNT, length, f, extrusionWidth));
+      }
       partialTube.mesh.setColorAt(0, partialColor);
       if (partialTube.mesh.instanceColor) partialTube.mesh.instanceColor.needsUpdate = true;
     }
@@ -548,17 +559,47 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     }
   }
 
-  function setColorMode(mode: ColorMode): void {
-    colorMode = mode;
-    applyLineColors(extrusionGeometry, extrudeMoves, mode, materialColor, extrudeCtx);
-    applyLineColors(travelGeometry, travelMoves, mode, TRAVEL_COLOR, travelCtx);
-    applyTubeColors(extrusionTubes.mesh, extrudeMoves, mode, materialColor, extrudeCtx);
+  /** Repaints every move: worth avoiding on a large file, so only called when a colour really changed. */
+  function repaint(): void {
+    applyLineColors(extrusionGeometry, extrudeMoves, colorMode, materialColor, extrudeCtx);
+    applyLineColors(travelGeometry, travelMoves, colorMode, TRAVEL_COLOR, travelCtx);
+    copyColorsToTubes(extrusionTubes.mesh, extrusionGeometry, extrudeMoves.length);
     if (partialIndex >= 0) setProgress(partialIndex, partialFraction);
+  }
+
+  function setColorMode(mode: ColorMode): void {
+    if (mode === colorMode) return;
+    colorMode = mode;
+    repaint();
+  }
+
+  let cornerStyle: CornerStyle = 'round';
+  let cornerBulge = 0;
+  /** Width multipliers per extruding move while corners bulge; depends on the bead width. */
+  let cornerProfile: Float32Array | null = null;
+
+  function updateProfile(): void {
+    const next =
+      cornerStyle === 'bulge' && cornerBulge > 0
+        ? bulgeProfile(extrudeMoves, extrudeMoveIndex, extrusionWidth, cornerBulge)
+        : null;
+    if (!next && !cornerProfile) return;
+    cornerProfile = next;
+    extrusionTubes.setProfile(cornerProfile);
+    partialTube.setProfile(cornerProfile ? new Float32Array(RING_COUNT).fill(1) : null);
+    if (partialIndex >= 0) setProgress(partialIndex, partialFraction);
+  }
+
+  function setCorners(style: CornerStyle, bulge: number): void {
+    if (style === cornerStyle && bulge === cornerBulge) return;
+    cornerStyle = style;
+    cornerBulge = bulge;
+    updateProfile();
   }
 
   function setSupportClasses(classes: Uint8Array | null): void {
     support.classes = classes && classes.length === moves.length ? classes : null;
-    if (colorMode === 'support') setColorMode(colorMode);
+    if (colorMode === 'support') repaint();
   }
 
   function setMixData(data: MixColorData | null): void {
@@ -567,14 +608,14 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
       mix.a.set(mix.data.colorA);
       mix.b.set(mix.data.colorB);
     }
-    if (MIX_COLOR_MODES.includes(colorMode)) setColorMode(colorMode);
+    if (MIX_COLOR_MODES.includes(colorMode)) repaint();
   }
 
   function setMaterialColor(color: string): void {
     const next = new THREE.Color(color);
     if (next.equals(materialColor)) return;
     materialColor.copy(next);
-    if (colorMode === 'move-type') setColorMode(colorMode);
+    if (colorMode === 'move-type') repaint();
   }
 
   function setRenderMode(mode: RenderMode): void {
@@ -594,6 +635,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     extrusionWidth = Math.max(profile.beadWidth.min, Math.min(width, profile.beadWidth.max));
     extrusionTubes.setBeadSize(extrusionWidth / 2, layerHeight / 2);
     partialTube.setBeadSize(extrusionWidth / 2, layerHeight / 2);
+    updateProfile();
     updateMarkerScale();
   }
 
@@ -641,6 +683,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     setSupportClasses,
     setMixData,
     setRenderMode,
+    setCorners,
     setExtrusionWidth,
     setLayerHeight,
     setPointMarkerVisible,

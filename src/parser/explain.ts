@@ -1,6 +1,7 @@
 import { tokenizeLine } from './tokenizer';
 import { createInitialState, type ParserState } from './state';
 import { resolveTarget } from './parse';
+import { arcCenterOffset } from './arcs';
 
 /**
  * Line-by-line G-code inspection: syntax tokens for colour-coding, and a
@@ -305,7 +306,7 @@ function step(state: ModalState, line: ParsedLine): void {
       state.y = target.y;
       state.z = target.z;
       state.e = target.e;
-      if (params.F !== undefined) state.feedrate = params.F;
+      if (params.F !== undefined) state.feedrate = params.F * state.unitsScale;
       return;
     }
     default:
@@ -364,9 +365,17 @@ function explainEffects(line: ParsedLine, before: ModalState): string[] {
         );
       }
 
-      if ((command === 'G2' || command === 'G3') && (params.I !== undefined || params.J !== undefined)) {
-        const cx = before.x + (params.I ?? 0) * before.unitsScale;
-        const cy = before.y + (params.J ?? 0) * before.unitsScale;
+      const isArc = params.I !== undefined || params.J !== undefined || params.R !== undefined;
+      if ((command === 'G2' || command === 'G3') && isArc) {
+        const scaled = (v: number | undefined) => (v === undefined ? undefined : v * before.unitsScale);
+        const offset = arcCenterOffset(
+          before,
+          to,
+          { i: scaled(params.I), j: scaled(params.J), r: scaled(params.R) },
+          command === 'G2',
+        );
+        const cx = before.x + offset.i;
+        const cy = before.y + offset.j;
         const radius = Math.hypot(before.x - cx, before.y - cy);
         const a0 = Math.atan2(before.y - cy, before.x - cx);
         let a1 = Math.atan2(to.y - cy, to.x - cx);
@@ -399,7 +408,7 @@ function explainEffects(line: ParsedLine, before: ModalState): string[] {
       const drives = line.multi?.E;
       if (drives && drives.length > 1) effects.push(describeDrives(drives, before.absoluteExtrusion));
 
-      const feed = params.F ?? before.feedrate;
+      const feed = params.F !== undefined ? params.F * before.unitsScale : before.feedrate;
       if (feed > 0) {
         const source = params.F !== undefined ? 'set here' : 'carried over from an earlier line';
         let speed = `Feed rate ${fmt(feed, 1)} mm/min = ${fmt(feed / 60, 1)} mm/s (${source}).`;

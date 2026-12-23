@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Bounds } from '../parser';
-import type { Issue, IssueGroup } from '../analysis';
+import { visibleSpot, type IssueGroup } from '../analysis';
 import { ISSUE_COLORS, type SceneTheme } from './colors';
 import { disposeObjectTree, makeLabel, setLabelHeight } from './labels';
 
@@ -87,18 +87,24 @@ export function createBoundingBoxHelper(bounds: Bounds, palette: SceneTheme): An
   };
 }
 
+export interface IssueMarkers extends Annotation {
+  /** Shows only the issues present in this slice: moves before `visibleMoves`, on layers from `fromLayer` up. */
+  setSlice(visibleMoves: number, fromLayer: number): void;
+}
+
 /**
  * One always-on-top sphere per reported issue, colored by kind. Groups carry
  * a bounded sample of their issues, so this stays small no matter how many
  * were counted.
  */
-export function createIssueMarkers(groups: IssueGroup[], sceneSize: number): Annotation {
+export function createIssueMarkers(groups: IssueGroup[], sceneSize: number): IssueMarkers {
   const group = new THREE.Group();
   const radius = Math.max(sceneSize * 0.006, 0.3);
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
   const rotation = new THREE.Quaternion();
   const scale = new THREE.Vector3(radius, radius, radius);
+  const meshes: Array<{ mesh: THREE.InstancedMesh; issues: IssueGroup['issues'] }> = [];
 
   for (const issueGroup of groups) {
     if (issueGroup.issues.length === 0) continue;
@@ -112,16 +118,33 @@ export function createIssueMarkers(groups: IssueGroup[], sceneSize: number): Ann
     const mesh = new THREE.InstancedMesh(geometry, material, issueGroup.issues.length);
     mesh.frustumCulled = false;
     mesh.renderOrder = 5;
-    issueGroup.issues.forEach((issue: Issue, index: number) => {
-      toScene(issue.point.x, issue.point.y, issue.point.z, position);
-      mesh.setMatrixAt(index, matrix.compose(position, rotation, scale));
-    });
-    mesh.instanceMatrix.needsUpdate = true;
+    meshes.push({ mesh, issues: issueGroup.issues });
     group.add(mesh);
   }
 
+  let shownMoves = -1;
+  let shownFrom = -1;
+  function setSlice(visibleMoves: number, fromLayer: number): void {
+    if (visibleMoves === shownMoves && fromLayer === shownFrom) return;
+    shownMoves = visibleMoves;
+    shownFrom = fromLayer;
+    for (const { mesh, issues } of meshes) {
+      let count = 0;
+      for (const issue of issues) {
+        const spot = visibleSpot(issue, visibleMoves, fromLayer);
+        if (!spot) continue;
+        toScene(spot.point.x, spot.point.y, spot.point.z, position);
+        mesh.setMatrixAt(count++, matrix.compose(position, rotation, scale));
+      }
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+  setSlice(Infinity, 0);
+
   return {
     object: group,
+    setSlice,
     dispose: () => disposeObjectTree(group),
   };
 }

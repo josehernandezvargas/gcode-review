@@ -12,6 +12,7 @@ export {
   applyProfileOverrides,
 } from './materials';
 export type { MaterialProfile, NumberRange, ProfileNumberField } from './materials';
+export { visibleSpot } from './spots';
 export { SupportClass } from './types';
 export type {
   AnalysisOptions,

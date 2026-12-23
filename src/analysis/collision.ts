@@ -115,7 +115,7 @@ function checkVolume(
           message: `Z ${Math.min(z, positions[o + 2]).toFixed(2)} mm is below the plate`,
         });
       } else {
-        belowPlate.count++;
+        belowPlate.extend(i);
       }
     }
     previousBelow = below;
@@ -134,7 +134,7 @@ function checkVolume(
           message: `Move leaves the ${volume.name} volume at X${x.toFixed(1)} Y${y.toFixed(1)} Z${z.toFixed(1)}`,
         });
       } else {
-        outside.count++;
+        outside.extend(i);
       }
     }
     previousOutside = out;

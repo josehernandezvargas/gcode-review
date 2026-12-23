@@ -12,6 +12,15 @@ export interface TokenizedLine {
   comment: string | null;
 }
 
+/** `X10`, `E1.2:0.8:0.4` or Python-style `X1e-05`: one word, the overwhelmingly common case. */
+const SINGLE_WORD = /^[A-Za-z][^A-Za-z]*(?:[eE][-+]?\d+)?$/;
+
+/** Splits a whitespace-free chunk into words, so compact G-code (`G1X10Y5E1`) reads like the spaced form. */
+function splitWords(part: string): string[] {
+  if (SINGLE_WORD.test(part)) return [part];
+  return part.match(/[A-Za-z][^A-Za-z]*/g) ?? [];
+}
+
 /** Splits a raw G-code line into its command, numeric params, and comment text. */
 export function tokenizeLine(rawLine: string): TokenizedLine {
   let line = rawLine;
@@ -34,7 +43,7 @@ export function tokenizeLine(rawLine: string): TokenizedLine {
     return { command: null, params: {}, comment };
   }
 
-  const parts = line.split(/\s+/);
+  const parts = line.split(/\s+/).flatMap(splitWords);
   let command: string | null = null;
   const params: Record<string, number> = {};
   let multi: Record<string, number[]> | undefined;
@@ -45,7 +54,7 @@ export function tokenizeLine(rawLine: string): TokenizedLine {
     if (letter === 'N') continue; // line number, not a param we track
 
     if ((letter === 'G' || letter === 'M') && command === null) {
-      command = letter + part.slice(1);
+      command = letter + part.slice(1).replace(/^0+(?=\d)/, ''); // G01 is G1
       continue;
     }
 
