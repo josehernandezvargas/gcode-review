@@ -201,16 +201,7 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
   /** Last options applied, so a theme switch can rebuild the scenery in place. */
   let currentOptions: BuildVolumeOptions | null = null;
 
-  function setBuildVolume(options: BuildVolumeOptions): void {
-    currentOptions = options;
-    const frame = buildScenery(options);
-    if (options.keepCamera) return;
-    // Height counts towards framing whether or not a machine is selected — a
-    // headless file can be a 500mm-tall column on a narrow footprint. Orbiting
-    // around mid-height rather than the plate keeps a tall print centred
-    // instead of stacked against the top of the viewport.
-    const distance = Math.max(frame.sizeX, frame.sizeY, frame.sizeZ, 100) * 1.2;
-    const { bounds } = options;
+  function updateModelFrame(bounds: Bounds): void {
     const modelSize = new THREE.Vector3(
       bounds.max.x - bounds.min.x,
       bounds.max.z - bounds.min.z,
@@ -224,6 +215,20 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
       ),
       radius: Math.max(modelSize.length() / 2, 1),
     };
+  }
+
+  function setBuildVolume(options: BuildVolumeOptions): void {
+    currentOptions = options;
+    const frame = buildScenery(options);
+    // Fit and the view presets frame the model as it is now, also after an edit.
+    const { bounds } = options;
+    updateModelFrame(bounds);
+    if (options.keepCamera) return;
+    // Height counts towards framing whether or not a machine is selected — a
+    // headless file can be a 500mm-tall column on a narrow footprint. Orbiting
+    // around mid-height rather than the plate keeps a tall print centred
+    // instead of stacked against the top of the viewport.
+    const distance = Math.max(frame.sizeX, frame.sizeY, frame.sizeZ, 100) * 1.2;
     camera.position.set(
       frame.centerX + distance * 0.7,
       frame.centerHeight + distance * 0.6,

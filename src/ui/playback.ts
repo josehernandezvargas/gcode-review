@@ -49,6 +49,10 @@ export interface PlaybackController {
   setTimeline(timeline: PlaybackTimeline, keepPosition?: boolean): void;
   /** Stops playback and reveals up to the end of `layerIndex`, switching to layer mode. */
   showLayer(layerIndex: number): void;
+  /** Goes to the number the label shows: a 1-based point in Points mode, else a 1-based layer. Keeps the mode. */
+  goToNumber(value: number): void;
+  /** That number, and how high it goes. */
+  getNumber(): { value: number; max: number };
   /** Stops playback and reveals moves 0…`moveIndex`, switching to Points mode. */
   showMove(moveIndex: number): void;
   togglePlay(): void;
@@ -161,7 +165,8 @@ export function initPlayback(
 
   function tick(now: number): void {
     if (!playing || !timeline) return;
-    const dt = Math.min((now - lastFrameAt) / 1000, MAX_FRAME_SECONDS);
+    // The first frame can carry a timestamp from just before Play was pressed.
+    const dt = Math.max(0, Math.min((now - lastFrameAt) / 1000, MAX_FRAME_SECONDS));
     lastFrameAt = now;
     const next = position.time + dt * speed();
     if (next >= timeline.totalSeconds) {
@@ -253,7 +258,21 @@ export function initPlayback(
     goToMove(moveIndex);
   }
 
+  function goToNumber(value: number): void {
+    stop();
+    if (mode === 'points') goToMove(Math.round(value) - 1);
+    else goToLayer(Math.round(value) - 1);
+  }
+
+  function getNumber(): { value: number; max: number } {
+    return mode === 'points'
+      ? { value: position.moveIndex + 1, max: timeline?.moveCount ?? 0 }
+      : { value: currentLayer() + 1, max: timeline?.layerCount ?? 0 };
+  }
+
   return {
+    goToNumber,
+    getNumber,
     setTimeline,
     showLayer,
     showMove,

@@ -10,7 +10,7 @@ scene lights in `src/render/scene.ts`, which are illumination, not palette).
 | Page UI, light theme | `src/ui/style.css` | `:root[data-theme='light'] { … }`, right below it |
 | 3D scene, per theme — background, gradient background (`backgroundGradient`), build plate, grid, scale bar, machine volume box, bounding-box overlay, measurement overlay, current-line highlight | `src/render/colors.ts` | `SCENE_THEMES` (`dark` / `light` entries) |
 | Toolpath itself — material presets (extrusion colour), travel, point marker | `src/render/colors.ts` | `MATERIAL_PRESETS` (first entry is the default, `EXTRUSION_COLOR`), `TRAVEL_COLOR`, `POINT_MARKER_COLOR` |
-| "Color by speed / layer / height / extruder / feature type" palettes | `src/render/colors.ts` | `SPEED_HUE_*`, `layerToColor`, `HEIGHT_HUE_*`, `TOOL_COLORS`, `FEATURE_COLOR_RULES` |
+| "Colour by speed / layer / height / extruder / feature type" palettes | `src/render/colors.ts` | `SPEED_HUE_*`, `layerToColor`, `HEIGHT_HUE_*`, `TOOL_COLORS`, `FEATURE_COLOR_RULES` |
 | Inspector / details overlay panels | `src/ui/style.css` | `--overlay-inset`, `--overlay-shadow` per theme; panel background is `--surface` mixed with transparency by the Panel opacity setting |
 | Analysis issue markers and measurement ΔX/ΔY/ΔZ axes | `src/render/colors.ts` | `ISSUE_COLORS`, `MEASURE_AXIS_COLORS` |
 
@@ -79,5 +79,6 @@ that sits *behind or around* the toolpath, put it in `SCENE_THEMES`; if it
 2. Add `<name>` to the `Theme` type and an entry to `SCENE_THEMES` in
    `colors.ts` — TypeScript will refuse to build until every `SceneTheme`
    field has a value.
-3. Change `toggle()` in `src/ui/theme.ts` to cycle through the themes, and
+3. Add an option to `#theme-select` in `index.html`, accept it in
+   `src/ui/theme.ts` (the start screen's button uses `toggle()`), and update
    the inline script in `index.html` to accept the new name.

@@ -9,7 +9,7 @@ that comes back down beside a part that is already taller.
 
 Everything runs in a Web Worker, so the page stays responsive.
 
-## Material limits (Settings → Print analysis)
+## Material limits (Settings → Print analysis limits)
 
 Pick a material and the limits it is checked against. The values are common
 rules of thumb, **not guarantees**: tune them for your material, nozzle,
@@ -73,7 +73,7 @@ Consecutive problem segments along one continuous path then form a **run**,
 which is judged as a whole. Every segment belongs to at most one run, so the
 colours never stack and the shares in the legend add up to 100%:
 
-| Colour (Color by: Support) | Meaning |
+| Colour (Colour by: Support) | Meaning |
 |---|---|
 | Green — Supported | On the plate or the bead below, within the overhang limit. |
 | Yellow — Near the limit | Within the last 20% of the limit, or past it for less than one bead width, or a loose end shorter than *Max unsupported*. |
@@ -92,7 +92,15 @@ the layer below (a wall that keeps leaning out, an edge that hangs out layer
 after layer) joins it, so a leaning wall 40 layers tall is one row in
 Details, *Layers 22–61: up to 56° overhang over 1.6 m*, with one marker at
 its worst point, instead of a marker on every layer. Click a row to jump to
-that point's layer.
+that point and its G-code line.
+
+**Issues follow the layers shown.** With part of the print on screen (playback
+position, *From layer*, *Single layer*), only problems in that part are
+marked. A problem that spans several layers is marked at its worst point if
+that is showing, otherwise at the last affected layer showing. In Details,
+rows outside the shown layers are dimmed; they stay clickable. The affected
+G-code lines have a small coloured dot in the inspector (see
+[inspector.md](inspector.md)).
 
 The panel also shows the steepest overhang measured, the number and longest
 of the bridges, and how much of the extruded length falls in each class.
@@ -126,6 +134,7 @@ real cone, heater block, gantry or ducts. Results are advisory.
 | Material profiles, guideline values, name matching | `src/analysis/materials.ts` |
 | Support analysis | `src/analysis/support.ts` |
 | Collision checks (and the automatic build-volume checks) | `src/analysis/collision.ts` |
+| Which issues show for the layers on screen | `src/analysis/spots.ts` |
 | Shared grid helpers | `src/analysis/grid.ts` |
 | Worker jobs (`checks`, `support`, `collisions`) | `src/worker/analysis.worker.ts`, `src/worker/protocol.ts`, `src/worker/client.ts` |
 | Settings inputs and storage | `src/ui/material-settings.ts` |

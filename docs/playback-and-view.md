@@ -17,7 +17,7 @@ segment per frame. Short fast moves flash by; long slow ones take their time.
 ## Time estimate and "firmware defaults"
 
 The estimate uses each move's own `F` feed rate. Everything else a printer's
-firmware decides is set under **Settings → Time estimate (firmware defaults)**:
+firmware decides is set under **Settings → Time estimate**:
 
 | Setting | Meaning | Default |
 |---|---|---|
@@ -41,14 +41,18 @@ desktop default.
 
 ## View controls
 
-- **View toolbar** (top centre of the canvas): Top, Front, Right, Iso, Fit,
+- **View toolbar** (centre of the top bar): Top, Front, Right, Iso, Fit,
   **Ortho** (orthographic/perspective) and **Measure**. Keys: `1` Top,
   `2` Front, `3` Right, `4` Iso, `0` or `F` Fit, `5` Ortho, `M` Measure.
 - **Extrusion / Travel** (controls bar): show or hide each move type.
-- **Settings → Layers from**: hides everything below a layer, to look inside
+- **Settings → View → Layer range → From layer**: hides everything below a layer, to look inside
   the print. The top of the range is the scrubber. **Single layer** shows only
   the layer playback has reached.
-- **Settings → Show axes / Show plate & grid**.
+- **Settings → View**: plate and grid, axes, scale, bounding box.
+- **Type a value**: click the number beside any slider, including the layer or
+  point under the playback bar, and type. Enter applies it, Esc cancels. Units
+  are optional and a comma works as the decimal point. Values are limited to
+  the slider's range.
 
 Projection and the toggles are saved with the other view options
 (`gcode-review-view-options`).

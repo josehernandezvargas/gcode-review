@@ -32,16 +32,16 @@ export interface ScaleProfile {
 export const DESKTOP_PROFILE: ScaleProfile = {
   id: 'desktop',
   name: 'Desktop FDM',
-  beadWidth: { min: 0.1, max: 2.0, step: 0.05, default: 0.4 },
-  layerHeight: { min: 0.05, max: 1.0, step: 0.05, default: 0.2 },
+  beadWidth: { min: 0.1, max: 2.0, step: 0.01, default: 0.4 },
+  layerHeight: { min: 0.05, max: 1.0, step: 0.005, default: 0.2 },
   beadWidthToLayerHeightRatio: 2,
 };
 
 export const LARGE_FORMAT_PROFILE: ScaleProfile = {
   id: 'large-format',
   name: 'Large format (3DCP)',
-  beadWidth: { min: 2, max: 120, step: 0.5, default: 30 },
-  layerHeight: { min: 1, max: 60, step: 0.5, default: 10 },
+  beadWidth: { min: 2, max: 120, step: 0.1, default: 30 },
+  layerHeight: { min: 1, max: 60, step: 0.1, default: 10 },
   beadWidthToLayerHeightRatio: 2,
 };
 

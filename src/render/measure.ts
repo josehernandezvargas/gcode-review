@@ -111,7 +111,7 @@ export function createMeasureTool(
   directLine.visible = false;
   group.add(directLine);
 
-  // Staircase of the three component deltas, colored per axis: the XY/Z
+  // Staircase of the three component deltas, coloured per axis: the XY/Z
   // breakdown is what you want when checking clearances and layer heights.
   const axisGeometry = new THREE.BufferGeometry();
   axisGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(18), 3));

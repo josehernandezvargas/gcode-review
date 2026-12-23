@@ -3,6 +3,7 @@ import type { PackedToolpath } from './pack';
 import {
   SupportClass,
   type IssueGroup,
+  type IssueSpot,
   type SupportOptions,
   type SupportReport,
   type SupportStats,
@@ -110,6 +111,8 @@ interface Region {
   moveIndex: number;
   layerIndex: number;
   why: string;
+  /** Worst point of each run in the region. */
+  spots: IssueSpot[];
 }
 
 function median(values: number[]): number | null {
@@ -346,6 +349,8 @@ export function analyzeSupport(packed: PackedToolpath, options: SupportOptions):
     k.length += d.length;
     k.maxSpan = Math.max(k.maxSpan, d.maxSpan);
     k.maxAngle = Math.max(k.maxAngle, d.maxAngle);
+    for (const spot of d.spots) k.spots.push(spot);
+    d.spots = [];
     if (d.worst > k.worst) {
       k.worst = d.worst;
       k.point = d.point;
@@ -377,6 +382,7 @@ export function analyzeSupport(packed: PackedToolpath, options: SupportOptions):
       moveIndex: r.wMove,
       layerIndex: r.layer,
       why,
+      spots: [{ moveIndex: r.wMove, layerIndex: r.layer, point: { x: r.wx, y: r.wy, z: r.wz } }],
     });
     for (let i = r.firstMove; i <= r.lastMove; i++) if (classes[i] === PENDING) moveRegion[i] = id;
     for (const other of r.below) if (regions[findRegion(other)].kind === kind) mergeRegions(id, other);
@@ -659,7 +665,12 @@ export function analyzeSupport(packed: PackedToolpath, options: SupportOptions):
     const where =
       g.firstLayer === g.lastLayer ? `Layer ${g.firstLayer + 1}` : `Layers ${g.firstLayer + 1}–${g.lastLayer + 1}`;
     const many = g.firstLayer !== g.lastLayer;
-    const base = { moveIndex: g.moveIndex, layerIndex: g.layerIndex, point: g.point };
+    const base = {
+      moveIndex: g.moveIndex,
+      layerIndex: g.layerIndex,
+      point: g.point,
+      ...(g.spots.length > 1 ? { spots: g.spots.sort((a, b) => a.moveIndex - b.moveIndex) } : {}),
+    };
     if (g.kind === 'steep-overhang') {
       steep.add({
         ...base,
@@ -679,6 +690,11 @@ export function analyzeSupport(packed: PackedToolpath, options: SupportOptions):
         message: `${where}: ${many ? 'up to ' : ''}${fmt(g.maxSpan)} mm in the air (${g.why})`,
       });
     }
+  }
+
+  const collectorFor = { 'steep-overhang': steep, 'long-bridge': longBridge, unsupported };
+  for (let i = 0; i < moveCount; i++) {
+    if (moveRegion[i] >= 0) collectorFor[regions[moveRegion[i]].kind].mark(i);
   }
 
   const warnings: string[] = [];

@@ -12,6 +12,7 @@ export {
   applyProfileOverrides,
 } from './materials';
 export type { MaterialProfile, NumberRange, ProfileNumberField } from './materials';
+export { visibleSpot } from './spots';
 export { SupportClass } from './types';
 export type {
   AnalysisOptions,
@@ -29,3 +30,5 @@ export type {
 } from './types';
 export { computeTimeline, locateTime, moveEndTime, formatClock, DEFAULT_MOTION_SETTINGS } from './timing';
 export type { MotionSettings, MotionTimeline, TimelinePosition } from './timing';
+export { predictMix, MIX_OFF_THRESHOLD } from './mixing';
+export type { MixLagSettings, MixLagResult, MixLagStats } from './mixing';

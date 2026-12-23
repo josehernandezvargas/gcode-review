@@ -1,4 +1,4 @@
-import type { Issue, IssueGroup, IssueKind } from './types';
+import type { Issue, IssueGroup, IssueKind, IssueSpot } from './types';
 
 /**
  * Shared helpers for the XY grid indexes the checks build: cell keys, a
@@ -111,6 +111,8 @@ interface Area {
   firstLayer: number;
   lastLayer: number;
   occurrences: number;
+  /** First occurrence on each layer. */
+  spots: IssueSpot[];
 }
 
 /**
@@ -122,6 +124,7 @@ interface Area {
 export class IssueCollector {
   count = 0;
   readonly issues: Issue[] = [];
+  private readonly moves: number[] = [];
   private readonly areas: Area[] = [];
   /** Spatial hash of area member points: cell key → area ids. */
   private readonly index = new Map<number, number[]>();
@@ -135,7 +138,19 @@ export class IssueCollector {
     private readonly merge?: IssueMerge,
   ) {}
 
+  /** Another move with the same problem as the last issue added: counted and marked, not listed. */
+  extend(moveIndex: number): void {
+    this.count++;
+    this.moves.push(moveIndex);
+  }
+
+  /** Moves the problem covers beyond the one each issue names. */
+  mark(moveIndex: number): void {
+    this.moves.push(moveIndex);
+  }
+
   add(issue: Issue): void {
+    this.moves.push(issue.moveIndex);
     if (!this.merge || this.merge.radiusMm <= 0) {
       this.count++;
       if (this.issues.length < this.limit) this.issues.push(issue);
@@ -163,11 +178,14 @@ export class IssueCollector {
         return;
       }
       found = this.areas.length;
-      this.areas.push({ issue, firstLayer: issue.layerIndex, lastLayer: issue.layerIndex, occurrences: 0 });
+      this.areas.push({ issue, firstLayer: issue.layerIndex, lastLayer: issue.layerIndex, occurrences: 0, spots: [] });
       this.count++;
     }
     const area = this.areas[found];
     area.occurrences++;
+    if (area.spots.length === 0 || area.spots[area.spots.length - 1].layerIndex !== issue.layerIndex) {
+      area.spots.push({ moveIndex: issue.moveIndex, layerIndex: issue.layerIndex, point: issue.point });
+    }
     area.firstLayer = Math.min(area.firstLayer, issue.layerIndex);
     area.lastLayer = Math.max(area.lastLayer, issue.layerIndex);
     const key = cellKey(cx, cy);
@@ -177,16 +195,17 @@ export class IssueCollector {
   }
 
   toGroup(): IssueGroup {
+    const moves = Uint32Array.from(new Set(this.moves)).sort();
     if (!this.merge || this.merge.radiusMm <= 0) {
-      return { kind: this.kind, label: this.label, count: this.count, issues: this.issues };
+      return { kind: this.kind, label: this.label, count: this.count, issues: this.issues, moves };
     }
-    const issues = this.areas.slice(0, this.limit).map(({ issue, firstLayer, lastLayer, occurrences }) => {
+    const issues = this.areas.slice(0, this.limit).map(({ issue, firstLayer, lastLayer, occurrences, spots }) => {
       let message = issue.message;
       if (lastLayer > firstLayer) message = message.replace(/^Layer \d+:/, `Layers ${firstLayer + 1}–${lastLayer + 1}:`);
       if (occurrences > 1) message += ` (${occurrences.toLocaleString('en-US')} spots in this area)`;
-      return { ...issue, message };
+      return { ...issue, message, ...(spots.length > 1 ? { spots } : {}) };
     });
-    return { kind: this.kind, label: this.label, count: this.count, issues };
+    return { kind: this.kind, label: this.label, count: this.count, issues, moves };
   }
 }
 

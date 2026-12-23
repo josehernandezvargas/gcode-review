@@ -40,6 +40,8 @@ export class EditBuffer {
   private undoStack: Splice[] = [];
   private redoStack: Splice[] = [];
   private eol: string;
+  /** Counting edits walks the whole file, and the toolbar asks on every line change; kept until the next edit. */
+  private cachedSummary: EditSummary | null = null;
 
   constructor(text: string) {
     this.eol = text.includes('\r\n') ? '\r\n' : '\n';
@@ -65,6 +67,7 @@ export class EditBuffer {
   }
 
   summary(): EditSummary {
+    if (this.cachedSummary) return this.cachedSummary;
     let changed = 0;
     let added = 0;
     let kept = 0;
@@ -77,7 +80,8 @@ export class EditBuffer {
         if (this.lines[i] !== this.original[origin]) changed++;
       }
     }
-    return { changed, added, removed: this.original.length - kept };
+    this.cachedSummary = { changed, added, removed: this.original.length - kept };
+    return this.cachedSummary;
   }
 
   isDirty(): boolean {
@@ -153,8 +157,11 @@ export class EditBuffer {
 
   /** Drops every edit, back to the text as loaded (or last saved). Can't be undone. */
   revertAll(): void {
-    this.lines.splice(0, this.lines.length, ...this.original);
+    // Element by element: spreading a whole file into splice() overflows the stack past ~100k lines.
+    this.lines.length = this.original.length;
+    for (let i = 0; i < this.original.length; i++) this.lines[i] = this.original[i];
     this.origins = this.original.map((_, i) => i);
+    this.cachedSummary = null;
     this.undoStack = [];
     this.redoStack = [];
   }
@@ -163,6 +170,7 @@ export class EditBuffer {
   markSaved(): void {
     this.original = this.lines.slice();
     this.origins = this.lines.map((_, i) => i);
+    this.cachedSummary = null;
     this.undoStack = [];
     this.redoStack = [];
   }
@@ -181,6 +189,7 @@ export class EditBuffer {
   }
 
   private splice(index: number, removeCount: number, texts: string[], origins: number[]): void {
+    this.cachedSummary = null;
     // Chunked so a huge paste can't overflow the argument limit of splice(...spread).
     this.lines.splice(index, removeCount);
     this.origins.splice(index, removeCount);

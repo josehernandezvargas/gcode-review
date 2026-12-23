@@ -40,6 +40,9 @@ header = [
 | `;Layer height: <mm>` | Default vertical bead size (else measured from Z steps) |
 | `;Bead width: <mm>` (or `;Extrusion width:`) | Default horizontal bead size (else 2× layer height) |
 
+Mixing-extruder files (`E0:E1:E2` per move) have their own header keys:
+see `docs/mixing.md`.
+
 Unknown keys are harmless — they're kept in `metadata.raw` and ignored.
 `;Layer count:`, `;Path length:`, and `;E mode:` aren't parsed today; they're
 in the recommendation because they cost nothing to emit and make the files
@@ -80,7 +83,7 @@ height)") so they can't be mistaken for something the file said.
 ## Improvements beyond the header
 
 1. **Emit feedrates.** No `F` words appear in the E3D output, so print-time
-   estimation is impossible and the viewer's "Color by speed" mode is flat.
+   estimation is impossible and the viewer's "Colour by speed" mode is flat.
    `gcodelib.gcodeline` already takes `f=`; even a constant nominal feedrate
    per file would help, and a per-move one enables gradient inspection.
 2. **Distinguish travel from deposition explicitly.** Today the only signal

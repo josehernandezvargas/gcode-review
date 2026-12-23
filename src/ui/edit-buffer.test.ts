@@ -21,6 +21,14 @@ describe('EditBuffer', () => {
     expect(buf.toText()).toBe('B2\nC\nnew\nD');
   });
 
+  it('reverts a file with hundreds of thousands of lines', () => {
+    const buf = new EditBuffer('G1 X1\n'.repeat(250_000));
+    buf.setLine(0, 'x');
+    buf.revertAll();
+    expect(buf.lines[0]).toBe('G1 X1');
+    expect(buf.isDirty()).toBe(false);
+  });
+
   it('editing a line back to its original text clears the mark', () => {
     const buf = new EditBuffer('A\nB');
     buf.setLine(0, 'X');

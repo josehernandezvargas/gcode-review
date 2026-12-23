@@ -22,12 +22,19 @@ import {
   SUPPORT_CLASS_COLORS,
   DEFAULT_SOLID_BACKGROUND,
   COLOR_MODES,
+  MIX_COLOR_MODES,
+  DEFAULT_MIX_COLORS,
+  MIX_DEVIATION_LEGEND,
   RENDER_MODES,
+  CORNER_STYLES,
+  DEFAULT_CORNER_BULGE,
   BACKGROUND_MODES,
   setLabelSizing,
   type Annotation,
   type BackgroundMode,
   type ColorMode,
+  type CornerStyle,
+  type IssueMarkers,
   type RenderMode,
   type Toolpath,
   type MachineProfile,
@@ -42,6 +49,10 @@ import {
   renderAnalysisPanel,
   renderSupportPanel,
   renderCollisionPanel,
+  markShownIssues,
+  renderCount,
+  initSliderValues,
+  makeEditable,
   initMaterialSettings,
   EXAMPLE_FILES,
   loadExampleFile,
@@ -53,11 +64,14 @@ import {
   saveViewOptions,
   initMotionSettings,
   initAppearanceSettings,
+  initMixingSettings,
+  renderMixingPanel,
   type AppearanceSettings,
   type AnalysisStatus,
   type SupportStatus,
   type CollisionStatus,
   type LineContext,
+  type LineIssue,
   type PlaybackPosition,
   type PlaybackTimeline,
 } from './ui';
@@ -68,11 +82,15 @@ import {
   locateTime,
   moveEndTime,
   type AnalysisReport,
+  type IssueGroup,
   type CollisionReport,
   type SupportReport,
   MATERIAL_PROFILES,
   PROFILE_NUMBER_FIELDS,
   matchMaterialProfile,
+  predictMix,
+  visibleSpot,
+  type MixLagResult,
   type MotionSettings,
   type MotionTimeline,
   type PackedToolpath,
@@ -88,7 +106,8 @@ const loadNewButton = document.getElementById('load-new') as HTMLButtonElement;
 const sidebarContent = document.getElementById('sidebar-content') as HTMLElement;
 const playPauseButton = document.getElementById('play-pause') as HTMLButtonElement;
 const layerScrubber = document.getElementById('layer-scrubber') as HTMLInputElement;
-const layerLabel = document.getElementById('layer-label') as HTMLElement;
+const layerLabel = document.getElementById('layer-label') as HTMLButtonElement;
+const fileNameLabel = document.getElementById('file-name') as HTMLElement;
 const modeLayersRadio = document.getElementById('mode-layers') as HTMLInputElement;
 const modePointsRadio = document.getElementById('mode-points') as HTMLInputElement;
 const modeTimeRadio = document.getElementById('mode-time') as HTMLInputElement;
@@ -108,6 +127,8 @@ const motionResetButton = document.getElementById('motion-reset') as HTMLButtonE
 const colorModeSelect = document.getElementById('color-mode') as HTMLSelectElement;
 const settingsToggle = document.getElementById('settings-toggle') as HTMLButtonElement;
 const settingsPanel = document.getElementById('settings-panel') as HTMLElement;
+const settingsClose = document.getElementById('settings-close') as HTMLButtonElement;
+const mixingSettingsSection = document.getElementById('mixing-settings') as HTMLElement;
 const renderModeSelect = document.getElementById('render-mode') as HTMLSelectElement;
 const extrusionWidthSlider = document.getElementById('extrusion-width') as HTMLInputElement;
 const extrusionWidthLabel = document.getElementById('extrusion-width-label') as HTMLElement;
@@ -132,6 +153,12 @@ const supportResults = document.getElementById('support-results') as HTMLElement
 const supportProfileQuick = document.getElementById('support-profile-quick') as HTMLSelectElement;
 const collisionRunButton = document.getElementById('collision-run') as HTMLButtonElement;
 const collisionResults = document.getElementById('collision-results') as HTMLElement;
+const analysisCount = document.getElementById('analysis-count') as HTMLElement;
+const supportCount = document.getElementById('support-count') as HTMLElement;
+const collisionCount = document.getElementById('collision-count') as HTMLElement;
+const measureSection = document.getElementById('measure-section') as HTMLDetailsElement;
+const mixingSection = document.getElementById('mixing-section') as HTMLElement;
+const mixingResults = document.getElementById('mixing-results') as HTMLElement;
 const inspectorPanel = document.getElementById('inspector') as HTMLElement;
 const inspectorToggle = document.getElementById('inspector-toggle') as HTMLButtonElement;
 const inspectorClose = document.getElementById('inspector-close') as HTMLButtonElement;
@@ -184,7 +211,10 @@ let currentDerivedBeadWidthMm: number | undefined;
 let fileDeclaredMachine: MachineProfile | null = null;
 let packed: PackedToolpath | null = null;
 let boundingBox: Annotation | null = null;
-let issueMarkers: Annotation | null = null;
+let issueMarkers: IssueMarkers | null = null;
+/** Bitmask per G-code line of the entries of `issueKinds` found on it; null when there are none to show. */
+let lineIssues: Uint16Array | null = null;
+let issueKinds: LineIssue[] = [];
 let currentReport: AnalysisReport | null = null;
 let pendingAnalysis: { cancel(): void } | null = null;
 let supportReport: SupportReport | null = null;
@@ -211,9 +241,10 @@ renderSupportPanel(supportResults, { state: 'idle' }, supportClassCss);
 renderCollisionPanel(collisionResults, { state: 'idle' });
 
 // Light/dark switch: the page repaints through CSS tokens; the 3D scene and
-// its overlays have to be told. Every `.theme-toggle` button (start screen
-// header and viewer controls) drives the same state.
-initThemeToggle(document.querySelectorAll<HTMLButtonElement>('.theme-toggle'), (theme) => {
+// its overlays have to be told. The start screen's button and Settings →
+// Appearance → Theme drive the same state.
+const themeSelect = document.getElementById('theme-select') as HTMLSelectElement;
+initThemeToggle(document.querySelectorAll<HTMLButtonElement>('.theme-toggle'), themeSelect, (theme) => {
   sceneTheme = SCENE_THEMES[theme];
   viewerScene.setTheme(theme);
   measureTool.setTheme(theme);
@@ -228,6 +259,8 @@ const viewOptions = loadViewOptions();
 const appearanceLists = {
   colorModes: COLOR_MODES,
   renderModes: RENDER_MODES,
+  cornerStyles: CORNER_STYLES,
+  defaultCornerBulgePct: DEFAULT_CORNER_BULGE * 100,
   backgrounds: BACKGROUND_MODES,
   materials: MATERIAL_PRESETS,
   defaultBackgroundColor: DEFAULT_SOLID_BACKGROUND,
@@ -237,6 +270,10 @@ let appearance: AppearanceSettings = initAppearanceSettings(
   {
     colorMode: colorModeSelect,
     renderMode: renderModeSelect,
+    cornerStyle: document.getElementById('corner-style') as HTMLSelectElement,
+    cornerBulge: document.getElementById('corner-bulge') as HTMLInputElement,
+    cornerBulgeLabel: document.getElementById('corner-bulge-label') as HTMLElement,
+    cornerBulgeRow: document.getElementById('corner-bulge-row') as HTMLElement,
     materialPreset: document.getElementById('material-preset') as HTMLSelectElement,
     materialColor: document.getElementById('material-color') as HTMLInputElement,
     background: document.getElementById('background-mode') as HTMLSelectElement,
@@ -244,6 +281,7 @@ let appearance: AppearanceSettings = initAppearanceSettings(
     labelSizing: document.getElementById('label-sizing') as HTMLSelectElement,
     labelPx: document.getElementById('label-px') as HTMLInputElement,
     labelPxLabel: document.getElementById('label-px-label') as HTMLElement,
+    labelPxRow: document.getElementById('label-px-row') as HTMLElement,
     segmentSize: document.getElementById('segment-size') as HTMLInputElement,
     segmentSizeLabel: document.getElementById('segment-size-label') as HTMLElement,
     markerSize: document.getElementById('marker-size') as HTMLInputElement,
@@ -266,6 +304,116 @@ let appearance: AppearanceSettings = initAppearanceSettings(
     }
   },
 );
+
+// ---- Mixing extruder: two materials, mix colours and the nozzle-lag model ----
+
+/** Lag-model prediction for the loaded file; null without mix data. */
+let mixPrediction: MixLagResult | null = null;
+let mixRange = { min: 0, max: 0 };
+
+const mixingSettings = initMixingSettings(
+  {
+    nameA: document.getElementById('mix-name-a') as HTMLInputElement,
+    nameB: document.getElementById('mix-name-b') as HTMLInputElement,
+    colorA: document.getElementById('mix-color-a') as HTMLInputElement,
+    colorB: document.getElementById('mix-color-b') as HTMLInputElement,
+    delay: document.getElementById('mix-delay') as HTMLInputElement,
+    delayUnit: document.getElementById('mix-delay-unit') as HTMLSelectElement,
+    delayHint: document.getElementById('mix-delay-hint') as HTMLElement,
+    smear: document.getElementById('mix-smear') as HTMLInputElement,
+    smearLabel: document.getElementById('mix-smear-label') as HTMLElement,
+    compensation: document.getElementById('mix-compensation') as HTMLInputElement,
+    compensationHint: document.getElementById('mix-compensation-hint') as HTMLElement,
+    swap: document.getElementById('mix-swap') as HTMLButtonElement,
+    reset: document.getElementById('mix-reset') as HTMLButtonElement,
+  },
+  DEFAULT_MIX_COLORS,
+  (_settings, colorsOnly) => refreshMixing(!colorsOnly),
+);
+
+/** Display names of A and B: the user's, else the file's, else "Material A/B". */
+function mixNames(): [string, string] {
+  const data = currentResult?.mixing;
+  const s = mixingSettings.getSettings();
+  const [a, b] = data?.materials ?? [{ label: 'A' }, { label: 'B' }];
+  return [s.nameA || a.name || `Material ${a.label}`, s.nameB || b.name || `Material ${b.label}`];
+}
+
+/**
+ * Re-runs the lag model (unless only names/colours changed) and hands the
+ * mix values to the toolpath and the Details panel. Cheap — one pass over
+ * the moves — so it runs on the main thread on every settings edit.
+ */
+function refreshMixing(recompute = true): void {
+  const data = currentResult?.mixing;
+  for (const option of colorModeSelect.querySelectorAll<HTMLOptionElement>('option[data-mixing]')) option.hidden = !data;
+  mixingSettingsSection.hidden = !data;
+  if (!data) {
+    mixPrediction = null;
+    currentToolpath?.setMixData(null);
+    renderMixing();
+    return;
+  }
+  if (recompute || !mixPrediction) {
+    const s = mixingSettings.getSettings();
+    mixPrediction = predictMix(data.commanded, data.amount, {
+      delay: mixingSettings.delayInE(),
+      smear: s.smearPct / 100,
+      compensation: mixingSettings.getCompensation(),
+    });
+  }
+  const s = mixingSettings.getSettings();
+  currentToolpath?.setMixData({
+    commanded: data.commanded,
+    nozzle: mixPrediction.nozzle,
+    deviation: mixPrediction.deviation,
+    colorA: s.colorA,
+    colorB: s.colorB,
+  });
+  renderMixing();
+  viewerScene.invalidate();
+}
+
+function renderMixing(): void {
+  const data = currentResult?.mixing;
+  mixingSection.hidden = !data;
+  if (!data || !mixPrediction) {
+    renderMixingPanel(mixingResults, null);
+    return;
+  }
+  const s = mixingSettings.getSettings();
+  renderMixingPanel(mixingResults, {
+    data,
+    names: mixNames(),
+    colors: [s.colorA, s.colorB],
+    stats: mixPrediction.stats,
+    delayE: mixingSettings.delayInE(),
+    compensationE: mixingSettings.getCompensation(),
+    smearPct: s.smearPct,
+    minShare: mixRange.min,
+    maxShare: mixRange.max,
+    deviationStops: MIX_DEVIATION_LEGEND,
+    colorMode: appearance.colorMode,
+  });
+}
+
+function commandedRange(commanded: Float32Array): { min: number; max: number } {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const v of commanded) {
+    if (Number.isNaN(v)) continue;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  return Number.isFinite(min) ? { min, max } : { min: 0, max: 0 };
+}
+
+mixingResults.addEventListener('click', (event) => {
+  const button = (event.target as HTMLElement).closest<HTMLElement>('[data-action="color-by-mix"]');
+  if (!button?.dataset.mode) return;
+  colorModeSelect.value = button.dataset.mode;
+  colorModeSelect.dispatchEvent(new Event('change'));
+});
 
 // ---- Print analysis: material limits for the support and collision checks ----
 
@@ -311,11 +459,19 @@ function applyAppearance(): void {
   applyToolpathAppearance();
 }
 
+/** The colour mode to draw with: the mix modes fall back to Material on a file without mix data. */
+function effectiveColorMode(): ColorMode {
+  const mode = appearance.colorMode as ColorMode;
+  return MIX_COLOR_MODES.includes(mode) && !currentResult?.mixing ? 'move-type' : mode;
+}
+
 function applyToolpathAppearance(): void {
+  renderMixing();
   if (!currentToolpath) return;
   currentToolpath.setMaterialColor(appearance.materialColor);
-  currentToolpath.setColorMode(appearance.colorMode as ColorMode);
+  currentToolpath.setColorMode(effectiveColorMode());
   currentToolpath.setRenderMode(appearance.renderMode as RenderMode);
+  currentToolpath.setCorners(appearance.cornerStyle as CornerStyle, appearance.cornerBulgePct / 100);
   currentToolpath.setPointMarkerSize(appearance.markerSizePct / 100);
 }
 applyAppearance();
@@ -348,8 +504,17 @@ const playback = initPlayback(
     syncMeasureVisibility();
     onPlaybackMove(position.moveIndex);
     if (toggleSingleLayer.checked) updateLayerClip();
+    else syncIssueSlice();
   },
 );
+
+initSliderValues(viewer);
+makeEditable(layerLabel, {
+  label: 'Layer or point',
+  get: () => playback.getNumber().value,
+  set: (value) => playback.goToNumber(value),
+  range: () => ({ min: 1, max: Math.max(1, playback.getNumber().max) }),
+});
 
 /** Adapts the estimated timeline + layer table to what playback needs. */
 function playbackTimeline(result: ParseResult, timeline: MotionTimeline): PlaybackTimeline {
@@ -422,17 +587,19 @@ togglePlate.addEventListener('change', () => {
  * of the range is wherever the scrubber / playback has reached. "Single
  * layer" pins the bottom of the range to the current layer.
  */
+/** Bottom of the layer range on screen. */
+let firstShownLayer = 0;
+
 function updateLayerClip(): void {
   const layers = currentResult?.layers ?? [];
   let from = Number(layerFromSlider.value);
   if (toggleSingleLayer.checked) from = layerForMove(Math.max(currentMoveIndex, 0)) ?? 0;
   layerFromLabel.textContent = String(Math.min(Number(layerFromSlider.value), Math.max(layers.length - 1, 0)) + 1);
   if (!currentToolpath) return;
-  if (from <= 0 || from >= layers.length) {
-    currentToolpath.setClipBelow(null);
-    return;
-  }
-  currentToolpath.setClipBelow((layers[from - 1].z + layers[from].z) / 2);
+  const clipped = from > 0 && from < layers.length;
+  currentToolpath.setClipBelow(clipped ? (layers[from - 1].z + layers[from].z) / 2 : null);
+  firstShownLayer = clipped ? from : 0;
+  syncIssueSlice();
 }
 
 layerFromSlider.addEventListener('input', () => updateLayerClip());
@@ -440,6 +607,12 @@ toggleSingleLayer.addEventListener('change', () => {
   layerFromSlider.disabled = toggleSingleLayer.checked;
   updateLayerClip();
 });
+
+/**
+ * Where a letter key is text (or picks an option) rather than a shortcut. A
+ * slider or checkbox keeps focus after a click, and shortcuts still work there.
+ */
+const TYPING_FIELD = 'input:not([type=range], [type=checkbox], [type=radio]), select, textarea, [contenteditable]';
 
 // Keyboard: Space plays/pauses; 1–4 view presets, 0/F fit, 5 ortho toggle.
 document.addEventListener('keydown', (event) => {
@@ -470,15 +643,9 @@ toggleTravel.addEventListener('change', () => {
   currentToolpath?.setShowTravel(toggleTravel.checked);
 });
 
-settingsToggle.addEventListener('click', () => {
-  const isHidden = settingsPanel.hidden;
-  settingsPanel.hidden = !isHidden;
-  settingsToggle.setAttribute('aria-expanded', String(isHidden));
-});
-
 extrusionWidthSlider.addEventListener('input', () => {
   const width = Number(extrusionWidthSlider.value);
-  extrusionWidthLabel.textContent = `${width.toFixed(2)} mm`;
+  extrusionWidthLabel.textContent = formatMm(width);
   currentToolpath?.setExtrusionWidth(width);
   currentMoveHighlight.setRadius(highlightRadius());
 });
@@ -490,7 +657,7 @@ extrusionWidthSlider.addEventListener('change', () => {
 
 layerHeightSlider.addEventListener('input', () => {
   const height = Number(layerHeightSlider.value);
-  layerHeightLabel.textContent = `${height.toFixed(2)} mm`;
+  layerHeightLabel.textContent = formatMm(height);
   currentToolpath?.setLayerHeight(height);
 });
 
@@ -511,6 +678,11 @@ function setMeasuring(enabled: boolean): void {
   measureHint.hidden = !enabled;
   canvas.classList.toggle('measuring', enabled);
   measureTool.setEnabled(enabled);
+  if (enabled) {
+    // The readout is in there.
+    measureSection.open = true;
+    if (!settingsPanel.hidden) setDetailsOpen(true);
+  }
   if (enabled) syncMeasureVisibility();
 }
 
@@ -521,7 +693,7 @@ viewMeasureButton.addEventListener('click', () => setMeasuring(!measureTool.getS
 document.addEventListener('keydown', (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey || viewer.hidden) return;
   const target = event.target as HTMLElement;
-  if (target.closest('input:not([type=range]), select, textarea, [contenteditable]')) return;
+  if (target.closest(TYPING_FIELD)) return;
   if (event.key === 'm' || event.key === 'M') setMeasuring(!measureTool.getState().enabled);
   else if (event.key === 'Escape' && measureTool.getState().enabled) setMeasuring(false);
 });
@@ -559,7 +731,13 @@ function onResultsClick(event: Event): void {
   const target = element.closest('.issue-row');
   if (!(target instanceof HTMLElement)) return;
   const layer = Number(target.dataset.layer);
-  if (Number.isFinite(layer)) playback.showLayer(layer);
+  if (!Number.isFinite(layer)) return;
+  playback.showLayer(layer);
+  // Then point at the line itself: its row in the inspector and its segment in 3D.
+  const line = currentResult?.moves[Number(target.dataset.move)]?.line;
+  if (line === undefined) return;
+  if (!inspectorPanel.hidden) inspector.setCurrentLine(line, true);
+  updateCurrentLineVisuals(line);
 }
 for (const results of [analysisResults, supportResults, collisionResults]) {
   results.addEventListener('click', onResultsClick);
@@ -633,6 +811,7 @@ const lineEditor = initLineEditor(
       const buffer = lineEditor.buffer();
       if (!buffer) return;
       explainer = createLineInspector(buffer.lines);
+      lineIssues = null; // line numbers may have shifted; back once the re-parse is analysed
       inspector.linesChanged(focusLine);
       scheduleReparse();
     },
@@ -686,7 +865,7 @@ document.addEventListener('keydown', (event) => {
   }
   // Text fields keep their own undo.
   const target = event.target as HTMLElement;
-  if (target.closest('input, select, textarea, [contenteditable]')) return;
+  if (target.closest(TYPING_FIELD)) return;
   if (key === 'z' && !event.shiftKey) {
     event.preventDefault();
     lineEditor.undo();
@@ -715,9 +894,33 @@ function setInspectorOpen(open: boolean): void {
   }
 }
 
-function setDetailsOpen(open: boolean): void {
+/**
+ * Details and Settings share the right-hand side: Settings takes Details'
+ * place while it is open, and gives it back when closed.
+ */
+let detailsBehindSettings = false;
+function setSettingsOpen(open: boolean): void {
+  if (open === !settingsPanel.hidden) return;
+  settingsPanel.hidden = !open;
+  settingsToggle.setAttribute('aria-pressed', String(open));
+  if (open) {
+    detailsBehindSettings = !sidebarPanel.hidden;
+    showDetails(false);
+  } else if (detailsBehindSettings) {
+    detailsBehindSettings = false;
+    showDetails(true);
+  }
+}
+
+function showDetails(open: boolean): void {
   sidebarPanel.hidden = !open;
   detailsToggle.setAttribute('aria-pressed', String(open));
+}
+
+function setDetailsOpen(open: boolean): void {
+  detailsBehindSettings = false;
+  setSettingsOpen(false);
+  showDetails(open);
   viewOptions.detailsOpen = open;
   saveViewOptions(viewOptions);
 }
@@ -726,17 +929,21 @@ detailsToggle.addEventListener('click', () => setDetailsOpen(sidebarPanel.hidden
 sidebarClose.addEventListener('click', () => setDetailsOpen(false));
 setDetailsOpen(viewOptions.detailsOpen);
 
+settingsToggle.addEventListener('click', () => setSettingsOpen(settingsPanel.hidden));
+settingsClose.addEventListener('click', () => setSettingsOpen(false));
+
 inspectorToggle.addEventListener('click', () => setInspectorOpen(inspectorPanel.hidden));
 inspectorClose.addEventListener('click', () => setInspectorOpen(false));
 setInspectorOpen(viewOptions.inspectorOpen);
 
-// "I" toggles the inspector, "D" the details panel, unless typing in a field.
+// "I" toggles the inspector, "D" the details panel, "S" the settings, unless typing in a field.
 document.addEventListener('keydown', (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey || viewer.hidden) return;
   const target = event.target as HTMLElement;
-  if (target.closest('input, select, textarea, [contenteditable]')) return;
+  if (target.closest(TYPING_FIELD)) return;
   if (event.key === 'i' || event.key === 'I') setInspectorOpen(inspectorPanel.hidden);
   else if (event.key === 'd' || event.key === 'D') setDetailsOpen(sidebarPanel.hidden);
+  else if (event.key === 's' || event.key === 'S') setSettingsOpen(settingsPanel.hidden);
 });
 
 optInspectorFollow.addEventListener('change', () => {
@@ -802,6 +1009,7 @@ function lineContext(line: number): LineContext {
     layerIndex,
     layerZ: layerIndex !== undefined ? currentResult?.layers[layerIndex]?.z : undefined,
     feature: moves[anchor]?.feature,
+    issues: issuesOnLine(line),
   };
 }
 
@@ -877,7 +1085,9 @@ function selectedMachine(): MachineProfile | undefined {
 function applyBuildVolume(mode: 'reframe' | 'keepCamera' | 'sidebar' = 'reframe'): void {
   if (!currentResult) return;
   const machine = selectedMachine();
-  renderSidebar(sidebarContent, currentFileName, currentResult, {
+  fileNameLabel.textContent = currentFileName;
+  fileNameLabel.title = currentFileName;
+  renderSidebar(sidebarContent, currentResult, {
     warning: outOfBoundsWarning(printBounds(currentResult), machine),
     scaleName: currentScaleName,
     derivedBeadWidthMm: currentDerivedBeadWidthMm,
@@ -888,13 +1098,16 @@ function applyBuildVolume(mode: 'reframe' | 'keepCamera' | 'sidebar' = 'reframe'
   viewerScene.setBuildVolume({ bounds: printBounds(currentResult), machine, keepCamera: mode === 'keepCamera' });
 }
 
+const formatMm = (mm: number) => `${Number(mm.toFixed(3))} mm`;
+
 /** Reconfigures a range slider to a profile's min/max/step and sets its value + label. */
 function configureSlider(slider: HTMLInputElement, label: HTMLElement, range: SliderRange, value: number): void {
   slider.min = String(range.min);
   slider.max = String(range.max);
   slider.step = String(range.step);
   slider.value = String(value);
-  label.textContent = `${value.toFixed(2)} mm`;
+  // The slider snaps to its step: show what is drawn.
+  label.textContent = formatMm(Number(slider.value));
 }
 
 /** Adds/removes the "machine from file header" option in the machine dropdown for the file just loaded. */
@@ -957,14 +1170,63 @@ function refreshIssueMarkers(): void {
     issueMarkers.dispose();
     issueMarkers = null;
   }
-  const groups = [
-    ...(currentReport?.groups ?? []),
-    ...(supportReport?.groups ?? []),
-    ...(collisionReport?.groups ?? []),
-  ];
-  if (!toggleIssueMarkers.checked || groups.length === 0) return;
-  issueMarkers = createIssueMarkers(groups, sceneSize());
-  viewerScene.scene.add(issueMarkers.object);
+  const total = (groups: IssueGroup[] | undefined) => (groups ? groups.reduce((sum, g) => sum + g.count, 0) : null);
+  renderCount(analysisCount, total(currentReport?.groups));
+  renderCount(supportCount, total(supportReport?.groups));
+  renderCount(collisionCount, total(collisionReport?.groups));
+
+  const groups = toggleIssueMarkers.checked ? allIssueGroups() : [];
+  updateLineIssues(groups);
+  if (groups.length > 0) {
+    issueMarkers = createIssueMarkers(groups, sceneSize());
+    viewerScene.scene.add(issueMarkers.object);
+  }
+  syncIssueSlice(true);
+}
+
+/** Every issue group found so far, most serious first: the first one on a line colours its mark. */
+function allIssueGroups(): IssueGroup[] {
+  return [...(currentReport?.groups ?? []), ...(collisionReport?.groups ?? []), ...(supportReport?.groups ?? [])];
+}
+
+/** Works out which G-code lines the issues are on, for the marks in the inspector. */
+function updateLineIssues(groups: IssueGroup[]): void {
+  const had = lineIssues !== null;
+  lineIssues = null;
+  issueKinds = groups.map(({ kind, label }) => ({ kind, label }));
+  if (currentResult && groups.length > 0) {
+    const mask = new Uint16Array(currentResult.lineCount);
+    groups.forEach((group, k) => {
+      for (const move of group.moves) mask[currentResult!.moves[move].line] |= 1 << k;
+    });
+    lineIssues = mask;
+  }
+  if (had || lineIssues) inspector.issuesChanged();
+}
+
+const NO_ISSUES: readonly LineIssue[] = [];
+function issuesOnLine(line: number): readonly LineIssue[] {
+  const mask = lineIssues?.[line] ?? 0;
+  return mask === 0 ? NO_ISSUES : issueKinds.filter((_, k) => mask & (1 << k));
+}
+
+/** Follows the slice on screen: only the issues in the layers shown so far are marked; the lists dim the rest. */
+let shownSlice = '';
+function syncIssueSlice(force = false): void {
+  const visibleMoves = currentToolpath?.getVisibleMoveCount() ?? 0;
+  // Most playback frames are still on the same move.
+  const slice = `${visibleMoves}:${firstShownLayer}`;
+  if (!force && slice === shownSlice) return;
+  shownSlice = slice;
+  issueMarkers?.setSlice(visibleMoves, firstShownLayer);
+  const groups = new Map(allIssueGroups().map((g) => [g.kind as string, g]));
+  if (groups.size === 0) return;
+  for (const container of [analysisResults, supportResults, collisionResults]) {
+    markShownIssues(container, (kind, index) => {
+      const issue = groups.get(kind)?.issues[index];
+      return !issue || visibleSpot(issue, visibleMoves, firstShownLayer) !== null;
+    });
+  }
 }
 
 /** Runs the collision/volume checks in a worker; a newer run supersedes an in-flight one. */
@@ -1113,6 +1375,7 @@ async function loadFile(file: File): Promise<void> {
     context: lineContext,
     isEdited: (i) => buffer.isEdited(i),
     isNew: (i) => buffer.isNew(i),
+    issues: issuesOnLine,
   });
   showParsedResult(result, true);
 }
@@ -1125,6 +1388,7 @@ async function loadFile(file: File): Promise<void> {
  */
 function showParsedResult(result: ParseResult, fresh: boolean): void {
   currentResult = result;
+  mixPrediction = null;
   currentReport = null;
   pendingSupport?.cancel();
   pendingSupport = null;
@@ -1144,6 +1408,28 @@ function showParsedResult(result: ParseResult, fresh: boolean): void {
   viewerScene.scene.add(currentToolpath.object);
   currentToolpath.setShowTravel(toggleTravel.checked);
   currentToolpath.setShowExtrusion(toggleExtrusion.checked);
+
+  // Mixing-extruder files: the file's own compensation and E/mm, and open on
+  // the mix colours when the user hasn't picked another colour mode.
+  const mixing = result.mixing;
+  mixRange = mixing ? commandedRange(mixing.commanded) : { min: 0, max: 0 };
+  if (fresh) {
+    mixingSettings.setFile(
+      mixing
+        ? {
+            compensation: mixing.delayCompensation,
+            ePerMm: mixing.ePerMm,
+            labels: [mixing.materials[0].label, mixing.materials[1].label],
+            names: [mixing.materials[0].name, mixing.materials[1].name],
+          }
+        : null,
+    );
+    if (mixing && appearance.colorMode === 'move-type') {
+      colorModeSelect.value = 'mix';
+      colorModeSelect.dispatchEvent(new Event('change'));
+    }
+  }
+  refreshMixing();
   applyToolpathAppearance();
 
   if (fresh) {
@@ -1215,7 +1501,9 @@ function showParsedResult(result: ParseResult, fresh: boolean): void {
 // The scene only redraws when asked (see ViewerScene.render). Anything the
 // user does may change the picture, so every input asks for a frame;
 // worker results and playback ask for theirs where they land.
-for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup', 'input', 'change', 'click']) {
+// Pointer movement isn't one of them: orbiting reports its own changes, and
+// a passing mouse shouldn't redraw a few hundred thousand beads.
+for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'input', 'change', 'click']) {
   window.addEventListener(type, () => viewerScene.invalidate(), { capture: true, passive: true });
 }
 
