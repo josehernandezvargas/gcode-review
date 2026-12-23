@@ -18,7 +18,7 @@ describe('findMachineByName', () => {
     expect(findMachineByName('Ultimaker 2+')?.id).toBe('ultimaker-2-plus');
   });
 
-  it('returns undefined for an unrecognized machine name rather than guessing', () => {
+  it('returns undefined for an unrecognised machine name rather than guessing', () => {
     expect(findMachineByName('Some Custom Delta Printer')).toBeUndefined();
   });
 

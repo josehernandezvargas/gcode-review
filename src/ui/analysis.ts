@@ -88,7 +88,7 @@ const SUPPORT_LEGEND = [
 
 /**
  * Overhang / bridge / unsupported results for the chosen material, with a
- * colour legend matching "Color by: Support". `classColors` are CSS colours
+ * colour legend matching "Colour by: Support". `classColors` are CSS colours
  * indexed by SupportClass.
  */
 export function renderSupportPanel(container: HTMLElement, status: SupportStatus, classColors: string[]): void {
@@ -133,8 +133,8 @@ export function renderSupportPanel(container: HTMLElement, status: SupportStatus
         stats.longestBridgeMm,
       )})</dd></div>
     </dl>
-    <ul class="support-legend" title="Share of the extruded length. Color by: Support paints the model with these colours.">${legend}</ul>
-    <button type="button" class="panel-action" data-action="color-by-support">Color model by support</button>`;
+    <ul class="support-legend" title="Share of the extruded length. Colour by: Support paints the model with these colours.">${legend}</ul>
+    <button type="button" class="panel-action" data-action="color-by-support">Colour model by support</button>`;
 
   const coarse = report.coarsened
     ? '<p class="panel-hint">Large file: sampled more coarsely than one point per half bead to stay fast.</p>'

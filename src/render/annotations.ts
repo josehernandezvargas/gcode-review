@@ -93,7 +93,7 @@ export interface IssueMarkers extends Annotation {
 }
 
 /**
- * One always-on-top sphere per reported issue, colored by kind. Groups carry
+ * One always-on-top sphere per reported issue, coloured by kind. Groups carry
  * a bounded sample of their issues, so this stays small no matter how many
  * were counted.
  */

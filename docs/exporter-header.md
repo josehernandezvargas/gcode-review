@@ -83,7 +83,7 @@ height)") so they can't be mistaken for something the file said.
 ## Improvements beyond the header
 
 1. **Emit feedrates.** No `F` words appear in the E3D output, so print-time
-   estimation is impossible and the viewer's "Color by speed" mode is flat.
+   estimation is impossible and the viewer's "Colour by speed" mode is flat.
    `gcodelib.gcodeline` already takes `f=`; even a constant nominal feedrate
    per file would help, and a per-move one enables gradient inspection.
 2. **Distinguish travel from deposition explicitly.** Today the only signal

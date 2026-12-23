@@ -11,9 +11,9 @@ default. The number beside any slider can be clicked to type a value (see
 | Setting | Options | Default |
 |---|---|---|
 | Theme | Dark or Light. The first visit follows the operating system | OS setting |
-| Color by (controls bar) | Material, Feature type, Speed, Layer, Height (Z), Extruder (T0, T1 …), Support (overhangs — see `docs/print-analysis.md`), Mix in file / at nozzle / deviation (mixing extruders only — see `docs/mixing.md`) | Material |
+| Colour by (controls bar) | Material, Feature type, Speed, Layer, Height (Z), Extruder (T0, T1 …), Support (overhangs — see `docs/print-analysis.md`), Mix in file / at nozzle / deviation (mixing extruders only — see `docs/mixing.md`) | Material |
 | Render mode | Tubes shaded, Tubes flat colour (unlit), Wireframe, X-ray (see-through tubes, to look at inner walls and infill), Lines | Tubes shaded |
-| Material | Filament/material presets (PLA, PETG, ABS, TPU, silk, wood, clay, concrete, bio-ink …) or a custom colour. This is the extrusion colour when Color by is *Material*; travel stays blue. Picking a colour by hand switches to *Custom colour* | PLA orange |
+| Material | Filament/material presets (PLA, PETG, ABS, TPU, silk, wood, clay, concrete, bio-ink …) or a custom colour. This is the extrusion colour when Colour by is *Material*; travel stays blue. Picking a colour by hand switches to *Custom colour* | PLA orange |
 | Corners | *Round*: constant bead width. *Bulge*: the bead widens where the path turns, see below | Round |
 | Corner bulge | Extra width at a 180° turn, as % of the bead width | 25 % |
 | Background | Theme (flat, follows light/dark), Gradient (per theme), Solid colour (colour picker) | Theme |

@@ -75,10 +75,10 @@ function qualityFor(instanceCount: number): TubeQuality {
  */
 function createTemplateGeometry(quality: TubeQuality): THREE.BufferGeometry {
   const geometry = new THREE.CapsuleGeometry(1, 1, quality.capSegments, quality.radialSegments);
-  // Per-instance colors only reach the fragment shader when the material has
+  // Per-instance colours only reach the fragment shader when the material has
   // vertexColors on (Three.js multiplies instanceColor into the geometry's
   // own `color` attribute), so the template needs an all-white one. Without
-  // this the tubes render black regardless of the selected color mode.
+  // this the tubes render black regardless of the selected colour mode.
   const vertexCount = geometry.getAttribute('position').count;
   const white = new Float32Array(vertexCount * 3).fill(1);
   geometry.setAttribute('color', new THREE.BufferAttribute(white, 3));

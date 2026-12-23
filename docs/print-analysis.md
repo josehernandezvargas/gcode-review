@@ -73,7 +73,7 @@ Consecutive problem segments along one continuous path then form a **run**,
 which is judged as a whole. Every segment belongs to at most one run, so the
 colours never stack and the shares in the legend add up to 100%:
 
-| Colour (Color by: Support) | Meaning |
+| Colour (Colour by: Support) | Meaning |
 |---|---|
 | Green — Supported | On the plate or the bead below, within the overhang limit. |
 | Yellow — Near the limit | Within the last 20% of the limit, or past it for less than one bead width, or a loose end shorter than *Max unsupported*. |

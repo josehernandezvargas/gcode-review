@@ -71,8 +71,8 @@ export function renderMixingPanel(container: HTMLElement, state: MixingPanelStat
       <span class="mix-scale-labels"><span>on target</span><span>10 pts</span><span>≥20 pts off</span></span>
     </div>
     <div class="mix-actions">
-      ${button('mix', 'In file', 'Color by the mix each move commands')}
-      ${button('mix-nozzle', 'At nozzle', 'Color by the mix predicted to leave the nozzle, after the mixing delay')}
-      ${button('mix-deviation', 'Deviation', 'Color by how far the nozzle mix is from the intended mix')}
+      ${button('mix', 'In file', 'Colour by the mix each move commands')}
+      ${button('mix-nozzle', 'At nozzle', 'Colour by the mix predicted to leave the nozzle, after the mixing delay')}
+      ${button('mix-deviation', 'Deviation', 'Colour by how far the nozzle mix is from the intended mix')}
     </div>`;
 }

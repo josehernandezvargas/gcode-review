@@ -136,14 +136,14 @@ export interface Toolpath {
   dispose(): void;
 }
 
-/** Per-subset context a color mode needs to resolve a move's color. */
+/** Per-subset context a colour mode needs to resolve a move's colour. */
 interface ColorContext {
   minFeedrate: number;
   maxFeedrate: number;
   totalLayers: number;
   minZ: number;
   maxZ: number;
-  /** Layer index of each move, parallel to the move subset being colored. */
+  /** Layer index of each move, parallel to the move subset being coloured. */
   layerIndexFor: number[];
   /** Index into the full move list of each move, parallel to the subset. */
   moveIndexFor: number[];
@@ -298,7 +298,7 @@ function buildPointMarker(): THREE.Mesh {
 /**
  * Builds toolpath geometry once; layer/point scrubbing after this is just a
  * drawRange/count update. `profile` sets the bead-size clamp range — pass the
- * large-format profile for 3DCP files or centimeter-scale beads get crushed
+ * large-format profile for 3DCP files or centimetre-scale beads get crushed
  * to desktop-printer sizes.
  */
 export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProfile = DESKTOP_PROFILE): Toolpath {

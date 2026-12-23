@@ -230,7 +230,7 @@ function checkLayerCrossings(
         // The bead's top sits at the nozzle height that laid it; a move
         // above that clears it.
         if (minZ > Math.max(positions[c + 2], positions[c + 5]) + Z_EPSILON) continue;
-        // Bounding-box reject before the intersection math. Most candidates
+        // Bounding-box reject before the intersection maths. Most candidates
         // share a cell with the move without going near it — infill lines
         // in particular — and this is several times cheaper than the full test.
         if (Math.min(positions[c], positions[c + 3]) > maxX) continue;

@@ -59,8 +59,8 @@ thread. Target: smooth handling up to ~150–200k G-code lines.
 
 - Three.js scene; toolpath drawn as line segments (tube geometry as a later
   quality upgrade)
-- Color-coding: travel moves vs. extrusion moves, with an optional
-  color-by-speed mode
+- Colour-coding: travel moves vs. extrusion moves, with an optional
+  colour-by-speed mode
 - Layer-by-layer reveal via a scrubber (min layer → max layer)
 - Play/pause animation stepping through layers
 - Orbit/pan/zoom camera controls
@@ -75,7 +75,7 @@ thread. Target: smooth handling up to ~150–200k G-code lines.
   time and filament usage *if present in comments* (never inferred/faked)
 - Layer scrubber + play/pause
 - Toggle: show/hide travel moves
-- Toggle: color-by-move-type vs. color-by-speed
+- Toggle: colour-by-move-type vs. colour-by-speed
 
 ## 7. Architecture
 
@@ -97,9 +97,9 @@ point to copy wholesale — none matches the module boundaries in §7 exactly.
 
 | Repo | Verdict | Use for |
 |---|---|---|
-| [`xyz-tools/gcode-preview`](https://github.com/xyz-tools/gcode-preview) | **Primary reference.** MIT, TS, active (198★, 1265 commits, real toolchain: rollup/vitest/eslint/typedoc) | Parser logic, G2/G3 arc math, tube geometry, build-volume rendering, PrusaSlicer thumbnail extraction. See §8.1 for the dependency-vs-reimplement decision. |
+| [`xyz-tools/gcode-preview`](https://github.com/xyz-tools/gcode-preview) | **Primary reference.** MIT, TS, active (198★, 1265 commits, real toolchain: rollup/vitest/eslint/typedoc) | Parser logic, G2/G3 arc maths, tube geometry, build-volume rendering, PrusaSlicer thumbnail extraction. See §8.1 for the dependency-vs-reimplement decision. |
 | [`jessegyger/gcoder`](https://github.com/jessegyger/gcoder) | Feature ideas only — includes G-code editing, which is a non-goal here | XY/Z measurement tool concept, layer-search UI pattern |
-| [`joewalnes/gcode-viewer`](https://github.com/joewalnes/gcode-viewer) | Historical only — unmaintained ~12+ years | Original toolpath-to-geometry math, for background understanding |
+| [`joewalnes/gcode-viewer`](https://github.com/joewalnes/gcode-viewer) | Historical only — unmaintained ~12+ years | Original toolpath-to-geometry maths, for background understanding |
 | [`aligator/gcode-viewer`](https://github.com/aligator/gcode-viewer) | Niche (built for GoSlice) | Mesh-based line rendering — works around a browser limitation where `THREE.Line` width is capped at 1px on most platforms |
 | [`gabotechs/react-gcode-viewer`](https://github.com/gabotechs/react-gcode-viewer) | Wrong framework (React) but clean API | Prop design ideas: `visible: number` (0–1) for layer-percentage scrubbing instead of raw index; `onProgress`/`onFinishLoading`/`onError` callback shape |
 
@@ -112,7 +112,7 @@ docs — **verify whether it parses off the main thread** before deciding:
   an npm package for the parser + renderer core. Fastest path to v1.
 - **If not worker-safe:** treat its parser as a reference implementation
   only. Reimplement inside `src/worker/` per the module boundaries in §7,
-  reusing its arc-math and tube-geometry approach for `src/render/`.
+  reusing its arc-maths and tube-geometry approach for `src/render/`.
 
 This decision gates the rest of implementation — resolve it first, and
 record the outcome (and why) at the top of `src/parser/README.md` or

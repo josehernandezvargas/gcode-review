@@ -23,7 +23,7 @@ boundaries either. Parsing is reimplemented here in TypeScript, run inside
 `src/worker/` via a dedicated Worker module (see `src/worker/parser.worker.ts`).
 
 Reused from `gcode-preview` as reference only (per SPEC.md §8, MIT-licensed):
-- G2/G3 arc subdivision approach (I/J center-point form → polyline segments)
+- G2/G3 arc subdivision approach (I/J centre-point form → polyline segments)
 - Layer grouping strategy (comment-based, falling back to Z-height delta)
 
 ## Module contents

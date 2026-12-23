@@ -72,7 +72,7 @@ against this spec (full comparison in `SPEC.md` §8):
 
 - **`xyz-tools/gcode-preview`** (github.com/xyz-tools/gcode-preview) — primary
   reference. MIT, TypeScript, actively maintained. Read its parser and
-  Three.js rendering code for: G2/G3 arc math, tube geometry, build-volume
+  Three.js rendering code for: G2/G3 arc maths, tube geometry, build-volume
   rendering, PrusaSlicer thumbnail comment extraction.
 - **`aligator/gcode-viewer`** — reference only for its mesh-based line
   rendering approach, which works around `THREE.Line` width being capped at
@@ -90,7 +90,7 @@ against this spec (full comparison in `SPEC.md` §8):
 `SPEC.md` §8.1 — check whether `gcode-preview`'s `processGCode()` actually
 parses off the main thread. If yes (or trivially wrappable), depend on it
 directly as an npm package. If no, reimplement the parser in `src/worker/`
-using it as a reference, and reuse its arc-math/tube-geometry approach in
+using it as a reference, and reuse its arc-maths/tube-geometry approach in
 `src/render/`. Record the outcome and reasoning at the top of
 `src/parser/README.md` before proceeding with the rest of implementation —
 this decision affects the module boundaries below.

@@ -86,7 +86,7 @@ export const DEFAULT_SOLID_BACKGROUND = '#20242a';
 // ---- Toolpath data colours (theme-independent) ------------------------------
 
 /**
- * Filament / material presets for "Color by: Material". The first entry is the
+ * Filament / material presets for "Colour by: Material". The first entry is the
  * default and matches the orange the viewer has always used for extrusion.
  * The Settings panel lists these in order, followed by "Custom".
  */
@@ -126,7 +126,7 @@ export const ISSUE_COLORS = {
 } as const;
 
 /**
- * "Color by: Support" — one colour per support class (src/analysis
+ * "Colour by: Support" — one colour per support class (src/analysis
  * SupportClass, by index): green is fine, yellow near the limit, orange past
  * the overhang limit, red in the air; cyan is a bridge within the material's
  * span, magenta one that is too long. Grey until the analysis has run.
@@ -182,7 +182,7 @@ export function heightToColor(z: number, minZ: number, maxZ: number, out = new T
 }
 
 /**
- * "Color by: Extruder" — one colour per tool (T0, T1 …), repeating after
+ * "Colour by: Extruder" — one colour per tool (T0, T1 …), repeating after
  * eight. Moves before the file selects a tool count as T0.
  */
 export const TOOL_COLORS = [0xff8c1a, 0x3fa7ff, 0x5ad16b, 0xe15bd0, 0xf2d43c, 0x37d6c8, 0xff5a5a, 0xa98bff].map(
@@ -195,7 +195,7 @@ export function toolToColor(tool: number | undefined, out = new THREE.Color()): 
 }
 
 /**
- * "Color by: Mix" — default colours of the two materials of a mixing
+ * "Colour by: Mix" — default colours of the two materials of a mixing
  * extruder (A, B). The user picks their own in Settings → Mixing; a mix is
  * drawn as the blend of the two.
  */
@@ -210,7 +210,7 @@ export function mixToColor(shareB: number, a: THREE.Color, b: THREE.Color, out =
 }
 
 /**
- * "Color by: Mix deviation" — how far the predicted mix at the nozzle is from
+ * "Colour by: Mix deviation" — how far the predicted mix at the nozzle is from
  * the intended one: green on target, yellow at 10 points off, red from
  * `full` (share of B, default 20 points) on.
  */
@@ -225,7 +225,7 @@ export function mixDeviationToColor(deviation: number, full = 0.2, out = new THR
 /** CSS stops of the deviation scale, for the legend. */
 export const MIX_DEVIATION_LEGEND = DEVIATION_STOPS.map((c) => `#${c.getHexString()}`);
 
-// Canonical feature-type colors, keyed by substrings found in Cura/PrusaSlicer/Slic3r
+// Canonical feature-type colours, keyed by substrings found in Cura/PrusaSlicer/Slic3r
 // `;TYPE:` comments (which use different casing/wording for the same concepts).
 const FEATURE_COLOR_RULES: Array<{ match: RegExp; color: THREE.Color }> = [
   { match: /wall-outer|outer wall|perimeter(?!.*inner)/i, color: new THREE.Color(0xffb000) },
@@ -238,7 +238,7 @@ const FEATURE_COLOR_RULES: Array<{ match: RegExp; color: THREE.Color }> = [
 ];
 const FEATURE_FALLBACK_COLOR = new THREE.Color(0x999999);
 
-/** Maps a slicer feature/type tag to a canonical color; unknown/missing tags fall back to gray. */
+/** Maps a slicer feature/type tag to a canonical colour; unknown/missing tags fall back to grey. */
 export function featureToColor(feature: string | undefined, out = new THREE.Color()): THREE.Color {
   if (!feature) return out.copy(FEATURE_FALLBACK_COLOR);
   for (const rule of FEATURE_COLOR_RULES) {

@@ -25,7 +25,7 @@ const GENERATED_BY_RE = /generated (?:by|with)\s+(.+)/i;
 const PRUSA_TIME_RE = /estimated printing time.*?=\s*(.+)/i;
 const PRUSA_FILAMENT_MM_RE = /filament used \[mm\]\s*=\s*([\d.]+)/i;
 const PRUSA_FILAMENT_G_RE = /filament used \[g\]\s*=\s*([\d.]+)/i;
-// Cura: ";TIME:12345" (seconds), ";Filament used: 2.5m" (meters)
+// Cura: ";TIME:12345" (seconds), ";Filament used: 2.5m" (metres)
 const CURA_TIME_RE = /^TIME:\s*(\d+)/i;
 const CURA_FILAMENT_M_RE = /^Filament used:\s*([\d.]+)\s*m\b/i;
 // Cura: ";Layer height: 0.2"; PrusaSlicer/Slic3r: "; layer_height = 0.2"

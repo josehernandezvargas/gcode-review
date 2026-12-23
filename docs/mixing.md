@@ -25,7 +25,7 @@ and B. The mix is the **share of B**: 0 % = all A, 100 % = all B.
 
 ## Colour modes
 
-| Color by | Shows |
+| Colour by | Shows |
 |---|---|
 | Mix (in file) | The blend of A and B each move commands, as written. |
 | Mix (at nozzle) | The blend predicted to come out of the nozzle, after the mixing delay. |

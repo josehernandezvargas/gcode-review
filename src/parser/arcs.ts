@@ -3,9 +3,9 @@ import type { Vec3 } from './types';
 export interface ArcParams {
   start: Vec3;
   end: Vec3;
-  /** Offset from start to arc center, X (already unit-scaled). */
+  /** Offset from start to arc centre, X (already unit-scaled). */
   i: number;
-  /** Offset from start to arc center, Y (already unit-scaled). */
+  /** Offset from start to arc centre, Y (already unit-scaled). */
   j: number;
   /** G2 = true (clockwise), G3 = false (counter-clockwise). */
   clockwise: boolean;
@@ -42,7 +42,7 @@ export function arcCenterOffset(
 
 /**
  * Subdivides a G2/G3 I/J-form arc into a polyline. Reference approach: same
- * center-point + angle-sweep method used by gcode-preview's arc handling
+ * centre-point + angle-sweep method used by gcode-preview's arc handling
  * (see src/parser/README.md).
  */
 export function subdivideArc(arc: ArcParams): Vec3[] {

@@ -94,7 +94,7 @@ export function getMachineProfile(id: string): MachineProfile | undefined {
  * Best-effort match of a slicer-declared machine name (e.g. from
  * `;TARGET_MACHINE.NAME:` or `; printer_model =`) against the known preset
  * list. Never fabricates a match — returns undefined for anything not
- * recognized, rather than guessing.
+ * recognised, rather than guessing.
  */
 export function findMachineByName(name: string): MachineProfile | undefined {
   const normalized = name.trim().toLowerCase();
