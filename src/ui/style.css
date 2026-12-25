@@ -1508,3 +1508,13 @@ button.range-value:hover {
   border-color: var(--accent, var(--border-strong));
   background: var(--surface-hover);
 }
+
+/* Details → Mixing: the quick delay slider fills the row. */
+.mix-delay-quick input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}
+
+#mix-delay-quick-hint:not(:empty) {
+  margin-bottom: 0.5rem;
+}

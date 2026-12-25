@@ -324,11 +324,22 @@ const mixingSettings = initMixingSettings(
     smearLabel: document.getElementById('mix-smear-label') as HTMLElement,
     compensation: document.getElementById('mix-compensation') as HTMLInputElement,
     compensationHint: document.getElementById('mix-compensation-hint') as HTMLElement,
+    quickDelay: document.getElementById('mix-delay-quick') as HTMLInputElement,
+    quickDelayLabel: document.getElementById('mix-delay-quick-label') as HTMLElement,
+    quickDelayHint: document.getElementById('mix-delay-quick-hint') as HTMLElement,
     swap: document.getElementById('mix-swap') as HTMLButtonElement,
     reset: document.getElementById('mix-reset') as HTMLButtonElement,
   },
   DEFAULT_MIX_COLORS,
-  (_settings, colorsOnly) => refreshMixing(!colorsOnly),
+  (_settings, colorsOnly) => {
+    // Changing the delay while looking at the undelayed mix would show
+    // nothing: switch to the delayed view so the colours visibly shift.
+    if (!colorsOnly && appearance.colorMode === 'mix' && mixingSettings.delayInE() > 0) {
+      colorModeSelect.value = 'mix-nozzle';
+      colorModeSelect.dispatchEvent(new Event('change'));
+    }
+    refreshMixing(!colorsOnly);
+  },
 );
 
 /** Display names of A and B: the user's, else the file's, else "Material A/B". */
@@ -1424,8 +1435,8 @@ function showParsedResult(result: ParseResult, fresh: boolean): void {
           }
         : null,
     );
-    if (mixing && appearance.colorMode === 'move-type') {
-      colorModeSelect.value = 'mix';
+    if (mixing && (appearance.colorMode === 'move-type' || appearance.colorMode === 'mix')) {
+      colorModeSelect.value = 'mix-nozzle';
       colorModeSelect.dispatchEvent(new Event('change'));
     }
   }

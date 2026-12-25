@@ -53,7 +53,7 @@ export function renderMixingPanel(container: HTMLElement, state: MixingPanelStat
           <div class="stat"><dt>Off by &gt;10 pts</dt><dd>${pct(stats.offShare)} of material</dd></div>
           <div class="stat"><dt>Mean / max off</dt><dd>${(stats.meanDeviation * 100).toFixed(1)} / ${(stats.maxDeviation * 100).toFixed(0)} pts</dd></div>
         </dl>`
-      : '<p class="panel-hint">Set the mixing delay in Settings → Mixing to predict what leaves the nozzle.</p>';
+      : '<p class="panel-hint">Drag the mixing delay above to shift the colours to where each mix actually comes out.</p>';
 
   container.innerHTML = `
     <ul class="support-legend" title="Material pushed by each drive over the whole file">${material(0, data.totalA)}${material(1, data.totalB)}</ul>
@@ -71,8 +71,8 @@ export function renderMixingPanel(container: HTMLElement, state: MixingPanelStat
       <span class="mix-scale-labels"><span>on target</span><span>10 pts</span><span>≥20 pts off</span></span>
     </div>
     <div class="mix-actions">
-      ${button('mix', 'In file', 'Colour by the mix each move commands')}
-      ${button('mix-nozzle', 'At nozzle', 'Colour by the mix predicted to leave the nozzle, after the mixing delay')}
+      ${button('mix-nozzle', 'With delay', 'Colour by the mix that comes out of the nozzle, shifted by the mixing delay')}
+      ${button('mix', 'As commanded', 'Colour by the mix each move commands, without the delay')}
       ${button('mix-deviation', 'Deviation', 'Colour by how far the nozzle mix is from the intended mix')}
     </div>`;
 }

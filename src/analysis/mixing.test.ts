@@ -24,6 +24,13 @@ describe('predictMix', () => {
     expect(r.stats.maxDeviation).toBe(1);
   });
 
+  it('the start repeats the first mix: that material is already in the nozzle', () => {
+    const commanded = new Float32Array([1, 1, 0, 0, 0, 0]);
+    const amount = new Float32Array(6).fill(10);
+    const r = predictMix(commanded, amount, { delay: 30, smear: 0, compensation: 0 });
+    expect(Array.from(r.nozzle)).toEqual([1, 1, 1, 1, 1, 0]);
+  });
+
   it('compensation equal to the delay brings the nozzle back on target', () => {
     const { commanded, amount } = step();
     const r = predictMix(commanded, amount, { delay: 20, smear: 0, compensation: 20 });
