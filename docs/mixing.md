@@ -27,13 +27,25 @@ and B. The mix is the **share of B**: 0 % = all A, 100 % = all B.
 
 | Colour by | Shows |
 |---|---|
-| Mix (in file) | The blend of A and B each move commands, as written. |
-| Mix (at nozzle) | The blend predicted to come out of the nozzle, after the mixing delay. |
+| Mix (with delay) | The blend that comes out of the nozzle: the commanded mix shifted along the path by the mixing delay. With a delay of 0 it is the same as *as commanded*. |
+| Mix (as commanded) | The blend of A and B each move commands, as written, without the delay. |
 | Mix deviation | How far the nozzle mix is from the intended mix: green on target, yellow at 10 points, red from 20 points off. |
 
 They only appear in the list for mixing files. A mixing file opens on *Mix
-(in file)* unless another colour mode than Material was chosen. Travel is
-grey; moves that push neither material are neutral grey.
+(with delay)* unless a colour mode other than Material or a mix mode was
+chosen. Moving the delay while *as commanded* is shown switches to *with
+delay*, so the shift is visible. Travel is grey; moves that push neither
+material are neutral grey.
+
+## Mixing delay slider
+
+Details → Mixing starts with a **Mixing delay** slider in mm of bead (click
+the value to type one; the E equivalent is shown under it). It shifts the
+colours along the path: a mix commanded at one point comes out that many mm
+of bead later. The material already in the nozzle at the start comes out
+first, so the first commanded colour repeats for the first delay-length of
+extrusion. Travel does not count, because nothing is pushed. The slider and
+*Settings → Mixing → Mixing delay* are the same setting.
 
 ## The delay model
 
@@ -49,8 +61,8 @@ Settings → Mixing:
 | Setting | Meaning |
 |---|---|
 | A / B name and colour | Saved. *Swap* exchanges them. Empty names fall back to the file's names, then "Material A/B". |
-| Mixing delay | Volume between mixer and nozzle exit, in E units or in mm of bead (converted at the file's E/mm). Measure it once for the machine, e.g. switch from A to B and see how many E units it takes until the colour changes. Default 0 (no lag). |
-| Blend | Share of that volume that acts as a stirred chamber. 0 % = the change arrives late but sharp (plug flow); 100 % = late and smeared (fully mixed). |
+| Mixing delay | Volume between mixer and nozzle exit, in E units or in mm of bead (converted at the file's E/mm). Measure it once for the machine, e.g. switch from A to B and see how many E units it takes until the colour changes. Default 0 (no lag). Same setting as the slider in Details → Mixing. |
+| Blend | Share of that volume that acts as a stirred chamber. 0 % (default) = the colours just shift: the change arrives late but sharp (plug flow); 100 % = late and smeared (fully mixed). |
 | Compensation in file | Look-ahead the exporter already applied (`;MIX_DELAY:`): the mix written at a point is the one intended that much material later. Filled in from each file; edit to try a value before re-exporting. |
 
 So, for delay V, blend s and compensation n:

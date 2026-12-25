@@ -21,9 +21,15 @@ export interface MixingSettings {
   delay: number;
   /** `e`: material units, as the file's E words. `mm`: path length at the file's E per mm. */
   delayUnit: DelayUnit;
-  /** Share of the delay volume that blends (stirred chamber), %. */
+  /** Share of the delay volume that blends (stirred chamber), %. 0 = the colours just shift. */
   smearPct: number;
 }
+
+/**
+ * Stored settings format. Version 2 made blend default to 0, so the delay
+ * is a plain shift of the colours; older saved blends are dropped.
+ */
+const SETTINGS_VERSION = 2;
 
 export interface MixingElements {
   nameA: HTMLInputElement;
@@ -37,6 +43,10 @@ export interface MixingElements {
   smearLabel: HTMLElement;
   compensation: HTMLInputElement;
   compensationHint: HTMLElement;
+  /** Details → Mixing: the delay as a slider in mm of bead, with its value button and a hint line. */
+  quickDelay: HTMLInputElement;
+  quickDelayLabel: HTMLElement;
+  quickDelayHint: HTMLElement;
   swap: HTMLButtonElement;
   reset: HTMLButtonElement;
 }
@@ -49,13 +59,15 @@ export interface MixingController {
   setFile(file: { compensation: number; ePerMm: number; labels: [string, string]; names: [string?, string?] } | null): void;
   /** Delay in E units, whatever unit it was entered in. */
   delayInE(): number;
+  /** Delay as mm of bead, at the file's E per mm. */
+  delayMm(): number;
 }
 
 const STORAGE_KEY = 'gcode-review-mixing';
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
 export function defaultMixingSettings(colors: { a: string; b: string }): MixingSettings {
-  return { nameA: '', nameB: '', colorA: colors.a, colorB: colors.b, delay: 0, delayUnit: 'e', smearPct: 30 };
+  return { nameA: '', nameB: '', colorA: colors.a, colorB: colors.b, delay: 0, delayUnit: 'mm', smearPct: 0 };
 }
 
 export function sanitizeMixingSettings(stored: unknown, colors: { a: string; b: string }): MixingSettings {
@@ -69,7 +81,8 @@ export function sanitizeMixingSettings(stored: unknown, colors: { a: string; b: 
   if (typeof s.colorB === 'string' && HEX_COLOR.test(s.colorB)) settings.colorB = s.colorB;
   if (typeof s.delay === 'number' && Number.isFinite(s.delay) && s.delay >= 0) settings.delay = s.delay;
   if (s.delayUnit === 'e' || s.delayUnit === 'mm') settings.delayUnit = s.delayUnit;
-  if (typeof s.smearPct === 'number' && Number.isFinite(s.smearPct) && s.smearPct >= 0 && s.smearPct <= 100) {
+  const current = (stored as { version?: unknown }).version === SETTINGS_VERSION;
+  if (current && typeof s.smearPct === 'number' && Number.isFinite(s.smearPct) && s.smearPct >= 0 && s.smearPct <= 100) {
     settings.smearPct = s.smearPct;
   }
   return settings;
@@ -85,7 +98,7 @@ function load(colors: { a: string; b: string }): MixingSettings {
 
 function save(settings: MixingSettings): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...settings, version: SETTINGS_VERSION }));
   } catch {
     // Storage unavailable: the choice just won't persist.
   }
@@ -113,6 +126,10 @@ export function initMixingSettings(
     return settings.delayUnit === 'mm' ? settings.delay * (ePerMm || 1) : settings.delay;
   }
 
+  function delayMm(): number {
+    return settings.delayUnit === 'mm' ? settings.delay : settings.delay / (ePerMm || 1);
+  }
+
   function render(): void {
     el.nameA.value = settings.nameA;
     el.nameB.value = settings.nameB;
@@ -125,6 +142,17 @@ export function initMixingSettings(
     el.smear.value = String(settings.smearPct);
     el.smearLabel.textContent = `${settings.smearPct}%`;
     el.compensation.value = String(compensation);
+    const mm = delayMm();
+    if (document.activeElement !== el.quickDelay) {
+      // Long delays stretch the slider rather than being clipped by it.
+      if (mm > Number(el.quickDelay.max)) el.quickDelay.max = String(Math.ceil(mm / 100) * 100);
+      el.quickDelay.value = String(Math.round(mm));
+    }
+    el.quickDelayLabel.textContent = `${fmt(mm, 0)} mm`;
+    el.quickDelayHint.textContent =
+      mm > 0
+        ? `≈ ${fmt(delayInE(), 0)} E. The first ${fmt(mm, 0)} mm repeat the starting colour (material already in the nozzle).`
+        : '';
     if (ePerMm > 0) {
       el.delayHint.textContent =
         settings.delayUnit === 'mm' ? `= ${fmt(delayInE(), 0)} E` : `≈ ${fmt(settings.delay / ePerMm)} mm of bead`;
@@ -164,6 +192,12 @@ export function initMixingSettings(
     const factor = ePerMm || 1;
     update({ delayUnit: unit, delay: Number((unit === 'mm' ? e / factor : e).toFixed(unit === 'mm' ? 1 : 0)) });
   });
+  // The quick slider is in mm of bead; the setting keeps whatever unit it was entered in.
+  el.quickDelay.addEventListener('input', () => {
+    const mm = Number(el.quickDelay.value);
+    if (!Number.isFinite(mm) || mm < 0) return;
+    update({ delay: settings.delayUnit === 'mm' ? mm : Math.round(mm * (ePerMm || 1)) });
+  });
   el.smear.addEventListener('input', () => update({ smearPct: Number(el.smear.value) }));
   el.compensation.addEventListener('change', () => {
     const value = Number(el.compensation.value);
@@ -185,6 +219,7 @@ export function initMixingSettings(
     getSettings: () => settings,
     getCompensation: () => compensation,
     delayInE,
+    delayMm,
     setFile(file) {
       declaredCompensation = file?.compensation ?? 0;
       compensation = declaredCompensation;

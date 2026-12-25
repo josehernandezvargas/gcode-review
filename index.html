@@ -150,6 +150,18 @@
             <summary>File</summary>
             <div class="section-body"><div id="sidebar-content"></div></div>
           </details>
+          <details class="section panel" id="mixing-section" open hidden>
+            <summary title="Two-material mixing extruder: the mix the file commands and what is predicted to leave the nozzle">Mixing</summary>
+            <div class="section-body">
+              <label class="section-control mix-delay-quick" title="Delay between the mixing ratio and what actually comes out: a change of mix reaches the part only after this much bead has been pushed out. The material already in the nozzle at the start comes out first, so the first colour repeats for this length.">
+                Mixing delay
+                <input id="mix-delay-quick" type="range" min="0" max="1000" step="1" value="0" />
+                <button type="button" id="mix-delay-quick-label" class="range-value" data-slider="mix-delay-quick">0 mm</button>
+              </label>
+              <p id="mix-delay-quick-hint" class="panel-hint"></p>
+              <div id="mixing-results"></div>
+            </div>
+          </details>
           <details class="section panel" open>
             <summary title="Overhangs, bridges and unsupported beads, from the beads themselves">Overhangs and support <span id="support-count" class="count-badge" hidden></span></summary>
             <div class="section-body">
@@ -173,10 +185,6 @@
               <div id="analysis-results"></div>
               <button id="analysis-run" type="button" class="panel-action">Re-run</button>
             </div>
-          </details>
-          <details class="section panel" id="mixing-section" open hidden>
-            <summary title="Two-material mixing extruder: the mix the file commands and what is predicted to leave the nozzle">Mixing</summary>
-            <div class="section-body"><div id="mixing-results"></div></div>
           </details>
           <details class="section panel" id="measure-section">
             <summary>Measure</summary>
@@ -461,8 +469,8 @@
                 <option value="height">Height (Z)</option>
                 <option value="tool">Extruder (T0, T1 …)</option>
                 <option value="support" title="Overhangs, bridges and unsupported beads for the material in Settings → Print analysis limits">Support (overhangs)</option>
-                <option value="mix" data-mixing title="Blend of material A and B as each move commands it">Mix (in file)</option>
-                <option value="mix-nozzle" data-mixing title="Mix predicted to leave the nozzle, after the mixing delay (Settings → Mixing)">Mix (at nozzle)</option>
+                <option value="mix-nozzle" data-mixing title="Blend of material A and B as it comes out of the nozzle, shifted by the mixing delay (Details → Mixing)">Mix (with delay)</option>
+                <option value="mix" data-mixing title="Blend of material A and B as each move commands it, without the delay">Mix (as commanded)</option>
                 <option value="mix-deviation" data-mixing title="How far the nozzle mix is from the intended mix">Mix deviation</option>
               </select>
             </label>
