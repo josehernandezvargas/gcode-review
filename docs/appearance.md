@@ -12,7 +12,7 @@ default. The number beside any slider can be clicked to type a value (see
 |---|---|---|
 | Theme | Dark or Light. The first visit follows the operating system | OS setting |
 | Colour by (controls bar) | Material, Feature type, Speed, Layer, Height (Z), Extruder (T0, T1 …), Support (overhangs — see `docs/print-analysis.md`), Mix in file / at nozzle / deviation (mixing extruders only — see `docs/mixing.md`) | Material |
-| Render mode | Tubes shaded, Tubes flat colour (unlit), Wireframe, X-ray (see-through tubes, to look at inner walls and infill), Lines | Tubes shaded |
+| Render mode (**Display** in the top bar) | Standard, Technical, Realistic, X-ray, Flat colour, Wireframe, Lines. See [display-modes.md](display-modes.md) | Standard (fast) |
 | Material | Filament/material presets (PLA, PETG, ABS, TPU, silk, wood, clay, concrete, bio-ink …) or a custom colour. This is the extrusion colour when Colour by is *Material*; travel stays blue. Picking a colour by hand switches to *Custom colour* | PLA orange |
 | Corners | *Round*: constant bead width. *Bulge*: the bead widens where the path turns, see below | Round |
 | Corner bulge | Extra width at a 180° turn, as % of the bead width | 25 % |
@@ -57,6 +57,8 @@ inspector** (left), **Details** (right: file info, checks, mixing, measuring)
 and **Settings** (right) float over it as see-through panels, so the model
 shows behind them. Settings takes the place of Details while it is open.
 
+- **Display** in the top bar, or `V`, opens a small panel with the render
+  mode, section cut and exploded layers ([display-modes.md](display-modes.md)).
 - The buttons at the right of the top bar, or `I`, `D` and `S`, show and hide
   each panel. The × in each panel hides it too. Hide both to see the model
   full size.

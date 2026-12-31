@@ -28,10 +28,12 @@ import { RING_COUNT } from './bulge';
 
 /**
  * How the capsules are drawn: lit and solid (`shaded`), solid colour with no
- * lighting (`flat`), triangle edges only (`wireframe`), or see-through so
- * inner walls and infill show (`xray`).
+ * lighting (`flat`), triangle edges only (`wireframe`), see-through so inner
+ * walls and infill show (`xray`), matte with an outline around every bead
+ * (`technical`), or slightly glossy with shadows (`realistic`; the lights and
+ * reflections come from scene.ts).
  */
-export type TubeStyle = 'shaded' | 'flat' | 'wireframe' | 'xray';
+export type TubeStyle = 'shaded' | 'flat' | 'wireframe' | 'xray' | 'technical' | 'realistic';
 
 export interface TubeMesh {
   mesh: THREE.InstancedMesh;
@@ -45,6 +47,12 @@ export interface TubeMesh {
    * or null for a constant-width bead. The extra rings are only drawn while on.
    */
   setProfile(profile: ArrayLike<number> | null): void;
+  /** Darkness of the bead outlines in the `technical` style, 0–1. */
+  setOutline(strength: number): void;
+  /** While clipping planes cut the mesh: fills the cut beads instead of showing hollow shells. */
+  setCutFaces(on: boolean): void;
+  /** Raises each instance by this many mm (spread layers); null puts them back. */
+  setLift(lift: Float32Array | null): void;
   /** Rewrites one instance to a different segment (used for the partly drawn move during playback). */
   setMove(index: number, move: Move): void;
   dispose(): void;
@@ -163,32 +171,135 @@ vec3 objectNormal = normalize(vec3(
 ));
 `;
 
-function patchTubeShader(material: THREE.Material, cacheKey: string): void {
+const TUBE_SECTION_VARYINGS = /* glsl */ `
+#ifdef TUBE_SECTION
+varying vec3 vTubeLocal; // position in the bead's own axes
+varying float vTubeWidth; // width radius here (bulged corners vary it)
+flat varying vec2 vTubeSize; // height radius, half length
+flat varying vec3 vTubeEye; // camera position in the bead's axes, or view direction when orthographic
+#endif
+`;
+
+const TUBE_SECTION_VERTEX = /* glsl */ `
+#ifdef TUBE_SECTION
+{
+  mat4 beadToView = modelViewMatrix * instanceMatrix;
+  // Rotation + translation only, so the transpose is the inverse rotation.
+  vTubeEye = (isOrthographic ? vec3(0.0, 0.0, -1.0) : -beadToView[3].xyz) * mat3(beadToView);
+  vTubeLocal = transformed;
+  vTubeWidth = tubeAt.x;
+  vTubeSize = aTube.yz;
+}
+#endif
+`;
+
+const TUBE_FRAGMENT_DECLARATIONS = /* glsl */ `
+${TUBE_SECTION_VARYINGS}
+#ifdef TUBE_SECTION
+uniform mat4 projectionMatrix;
+#endif
+#ifdef TUBE_OUTLINE
+uniform float uOutline;
+#endif
+`;
+
+/**
+ * Cut faces. A clipped bead is a hollow shell, and its far wall shows through
+ * the cut. Where such a back-facing pixel is seen, walk back along the view
+ * ray to the cutting plane: if that point is inside the bead, this pixel *is*
+ * the cut face, so give it the plane's depth and paint it flat. No stencil
+ * and no second pass over the beads, and each cut bead keeps its own colour.
+ *
+ * Neighbouring beads overlap at corners. The tiny depth offset lets the one
+ * whose centre line is nearest win, so the outlines of overlapping beads
+ * merge rather than cross.
+ */
+const TUBE_SECTION_FRAGMENT = /* glsl */ `
+#ifdef TUBE_SECTION
+float cutRadius = -1.0;
+gl_FragDepth = gl_FragCoord.z;
+if (!gl_FrontFacing) {
+  vec3 at = -vClipPosition;
+  vec3 ray = isOrthographic ? vec3(0.0, 0.0, -1.0) : normalize(at);
+  float back = 1e30;
+  for (int i = 0; i < NUM_CLIPPING_PLANES; i++) {
+    float facing = dot(clippingPlanes[i].xyz, ray);
+    if (facing > 1e-5) back = min(back, (dot(clippingPlanes[i].xyz, at) + clippingPlanes[i].w) / facing);
+  }
+  if (back > 1e29 || (!isOrthographic && back > length(at))) discard;
+  vec3 localRay = isOrthographic ? vTubeEye : normalize(vTubeLocal - vTubeEye);
+  vec3 cut = vTubeLocal - back * localRay;
+  cutRadius = length(vec3(
+    cut.x / max(vTubeWidth, 1e-6),
+    max(abs(cut.y) - vTubeSize.y, 0.0) / max(vTubeWidth, 1e-6),
+    cut.z / max(vTubeSize.x, 1e-6)
+  ));
+  if (cutRadius > 1.0) discard;
+  vec4 onPlane = projectionMatrix * vec4(at - back * ray, 1.0);
+  gl_FragDepth = onPlane.z / onPlane.w * 0.5 + 0.5 - (1.0 - cutRadius) * 1e-6;
+}
+#endif
+`;
+
+/**
+ * Outlines are where the surface turns away from the eye: a constant couple
+ * of pixels wide, fading out once a bead is too small on screen for its two
+ * outlines to stay apart (they would only darken the whole print).
+ */
+const TUBE_SHADE_FRAGMENT = /* glsl */ `
+#ifdef TUBE_OUTLINE
+{
+  float facing = clamp(dot(normal, geometryViewDir), 0.0, 1.0);
+  float rim = sqrt(1.0 - facing * facing); // 0 on the centre line, 1 at the edge
+  float perPixel = max(fwidth(rim), 1e-5);
+  float line = 1.0 - smoothstep(0.8, 2.2, (1.0 - rim) / perPixel);
+  outgoingLight *= 1.0 - uOutline * line * (1.0 - smoothstep(0.2, 0.7, perPixel));
+}
+#endif
+#ifdef TUBE_SECTION
+if (cutRadius >= 0.0) outgoingLight = diffuseColor.rgb * mix(1.0, 0.4, smoothstep(0.82, 0.95, cutRadius));
+#endif
+`;
+
+function patchTubeShader(material: THREE.Material, cacheKey: string, outline?: { value: number }): void {
   material.onBeforeCompile = (shader) => {
+    if (outline) shader.uniforms.uOutline = outline;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${TUBE_VERTEX_DECLARATIONS}`)
+      .replace('#include <common>', `#include <common>\n${TUBE_VERTEX_DECLARATIONS}\n${TUBE_SECTION_VARYINGS}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\n${TUBE_SECTION_VERTEX}`)
       .replace('#include <beginnormal_vertex>', TUBE_NORMAL_TRANSFORM)
       .replace('#include <begin_vertex>', TUBE_VERTEX_TRANSFORM);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${TUBE_FRAGMENT_DECLARATIONS}`)
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${TUBE_SECTION_FRAGMENT}`)
+      .replace('#include <opaque_fragment>', `${TUBE_SHADE_FRAGMENT}\n#include <opaque_fragment>`);
   };
   // Without a distinct cache key Three.js could hand this material a program
   // compiled for a plain MeshStandardMaterial with the same parameters.
   material.customProgramCacheKey = () => cacheKey;
 }
 
-function createTubeMaterial(): THREE.MeshStandardMaterial {
+function createTubeMaterial(outline: { value: number }): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({
     roughness: 0.6,
     metalness: 0.05,
     vertexColors: true,
   });
-  patchTubeShader(material, 'gcode-capsule-tube-v3');
+  patchTubeShader(material, 'gcode-capsule-tube-v4', outline);
   return material;
 }
 
 /** Unlit variant for the flat style. MeshBasicMaterial skips the normal chunk unless env-mapped, so only the position patch matters. */
 function createFlatTubeMaterial(): THREE.MeshBasicMaterial {
   const material = new THREE.MeshBasicMaterial({ vertexColors: true });
-  patchTubeShader(material, 'gcode-capsule-tube-flat-v2');
+  patchTubeShader(material, 'gcode-capsule-tube-flat-v3');
+  return material;
+}
+
+/** Draws the beads into the shadow map; only made once the realistic style asks for it. */
+function createShadowMaterial(): THREE.MeshDepthMaterial {
+  const material = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  patchTubeShader(material, 'gcode-capsule-tube-depth-v1');
   return material;
 }
 
@@ -212,7 +323,8 @@ function computeCrossSectionBasis(direction: THREE.Vector3, right: THREE.Vector3
 export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius: number): TubeMesh {
   const quality = qualityFor(moves.length);
   const geometry = createTemplateGeometry(quality);
-  const material = createTubeMaterial();
+  const outline = { value: 0.7 };
+  const material = createTubeMaterial(outline);
   const flatMaterial = createFlatTubeMaterial();
   const instanceCount = Math.max(1, moves.length);
   const mesh = new THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>(geometry, material, instanceCount);
@@ -286,8 +398,57 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
     tubeAttribute.needsUpdate = true;
   }
 
-  function setStyle(style: TubeStyle): void {
+  let style: TubeStyle = 'shaded';
+  let cutFaces = false;
+  let shadowMaterial: THREE.MeshDepthMaterial | null = null;
+
+  /** Sets or clears a shader define, recompiling only when it really changed. */
+  function setDefine(m: THREE.Material, name: string, on: boolean): void {
+    if (on === (m.defines?.[name] !== undefined)) return;
+    m.defines = { ...m.defines };
+    if (on) m.defines[name] = '';
+    else delete m.defines[name];
+    m.needsUpdate = true;
+  }
+
+  function syncCutFaces(): void {
+    // See-through and wireframe beads show their inside anyway.
+    const fill = cutFaces && style !== 'xray' && style !== 'wireframe';
+    for (const m of [material, flatMaterial]) {
+      setDefine(m, 'TUBE_SECTION', fill);
+      m.side = fill ? THREE.DoubleSide : THREE.FrontSide;
+    }
+  }
+
+  function setCutFaces(on: boolean): void {
+    cutFaces = on;
+    syncCutFaces();
+  }
+
+  function setLift(lift: Float32Array | null): void {
+    // Only the height (matrix element 13) changes, so no matrix is recomposed.
+    const matrices = mesh.instanceMatrix.array;
+    for (let i = 0; i < moves.length; i++) {
+      matrices[i * 16 + 13] = (moves[i].z0 + moves[i].z1) / 2 + (lift ? lift[i] : 0);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  function setStyle(nextStyle: TubeStyle): void {
+    style = nextStyle;
     const next = style === 'flat' ? flatMaterial : material;
+    const realistic = style === 'realistic';
+    material.roughness = style === 'technical' ? 1 : realistic ? 0.45 : 0.6;
+    material.metalness = style === 'technical' ? 0 : realistic ? 0 : 0.05;
+    setDefine(material, 'TUBE_OUTLINE', style === 'technical');
+    if (realistic && !shadowMaterial) {
+      shadowMaterial = createShadowMaterial();
+      setDefine(shadowMaterial, 'TUBE_BULGE', mesh.geometry !== geometry);
+      mesh.customDepthMaterial = shadowMaterial;
+    }
+    mesh.castShadow = realistic;
+    mesh.receiveShadow = realistic;
+    syncCutFaces();
     material.wireframe = style === 'wireframe';
     const xray = style === 'xray';
     if (material.transparent !== xray) material.needsUpdate = true;
@@ -324,12 +485,7 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
     const on = profile !== null;
     if (on === (mesh.geometry !== geometry)) return;
     mesh.geometry = on ? ringed!.geometry : geometry;
-    for (const m of [material, flatMaterial]) {
-      m.defines = { ...m.defines };
-      if (on) m.defines.TUBE_BULGE = '';
-      else delete m.defines.TUBE_BULGE;
-      m.needsUpdate = true;
-    }
+    for (const m of [material, flatMaterial, shadowMaterial]) if (m) setDefine(m, 'TUBE_BULGE', on);
   }
 
   function dispose(): void {
@@ -338,6 +494,7 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
     mesh.dispose();
     material.dispose();
     flatMaterial.dispose();
+    shadowMaterial?.dispose();
   }
 
   function setMove(index: number, move: Move): void {
@@ -347,5 +504,18 @@ export function createTubeMesh(moves: Move[], widthRadius: number, heightRadius:
     tubeAttribute.needsUpdate = true;
   }
 
-  return { mesh, setStyle, materials: [material, flatMaterial], setBeadSize, setProfile, setMove, dispose };
+  return {
+    mesh,
+    setStyle,
+    materials: [material, flatMaterial],
+    setBeadSize,
+    setProfile,
+    setOutline(strength: number) {
+      outline.value = strength;
+    },
+    setCutFaces,
+    setLift,
+    setMove,
+    dispose,
+  };
 }

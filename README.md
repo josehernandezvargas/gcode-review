@@ -10,6 +10,10 @@ A standalone, browser-based viewer for reviewing G-code files.
   height, extruder), material presets, backgrounds, render modes, fixed
   screen-size labels, and see-through inspector/details panels you can hide
   (`I`, `D`) to see the model full size. See [`docs/appearance.md`](docs/appearance.md).
+- **Display modes:** a fast standard view by default, plus technical
+  (outlined beads) and realistic (shadows) render modes, a section cut with
+  filled beads, and exploded layers, all behind one **Display** button (`V`).
+  See [`docs/display-modes.md`](docs/display-modes.md).
 - **Mixing extruders (two materials):** per-move `E0:E1:E2` values are drawn
   as the blend of material A and B, as commanded and as predicted at the
   nozzle after the mixing delay, with a deviation view to check the file's

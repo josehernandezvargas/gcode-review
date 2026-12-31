@@ -15,6 +15,12 @@ export type LabelSizingMode = 'world' | 'screen';
 export interface AppearanceSettings {
   colorMode: string;
   renderMode: string;
+  /** Darkness of the bead outlines (technical render mode), %. */
+  outlinePct: number;
+  /** Darkness of the shadow on the plate (realistic render mode), %. */
+  shadowPct: number;
+  /** Where the light comes from (realistic render mode), degrees clockwise from the back of the plate. */
+  lightDirectionDeg: number;
   /** How beads turn corners: `round` or `bulge`. */
   cornerStyle: string;
   /** Extra width at a 180° turn for `bulge`, % of the bead width. */
@@ -53,6 +59,16 @@ export interface AppearanceOptionLists {
 export interface AppearanceElements {
   colorMode: HTMLSelectElement;
   renderMode: HTMLSelectElement;
+  /** One line on what the chosen render mode is for. */
+  renderModeHint: HTMLElement;
+  /** Rows marked `data-render-mode` are shown only for that mode. */
+  renderModeRows: Iterable<HTMLElement>;
+  outline: HTMLInputElement;
+  outlineLabel: HTMLElement;
+  shadow: HTMLInputElement;
+  shadowLabel: HTMLElement;
+  lightDirection: HTMLInputElement;
+  lightDirectionLabel: HTMLElement;
   cornerStyle: HTMLSelectElement;
   cornerBulge: HTMLInputElement;
   cornerBulgeLabel: HTMLElement;
@@ -76,6 +92,16 @@ export interface AppearanceElements {
   reset: HTMLButtonElement;
 }
 
+const RENDER_MODE_HINTS: Record<string, string> = {
+  tubes: 'Shaded beads. Lightest on large files.',
+  technical: 'Matte, outlined beads; the light turns with the view. Zoom in to see the outlines.',
+  realistic: 'Shadows and soft reflections. Slower on large files.',
+  xray: 'See-through beads, to look at inner walls and infill.',
+  flat: 'Solid colour without shading, for reading colours.',
+  wireframe: 'Mesh edges only.',
+  lines: 'Path centre lines, no bead width.',
+};
+
 const STORAGE_KEY = 'gcode-review-appearance';
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
@@ -83,6 +109,9 @@ export function defaultAppearance(lists: AppearanceOptionLists): AppearanceSetti
   return {
     colorMode: lists.colorModes[0],
     renderMode: lists.renderModes[0],
+    outlinePct: 70,
+    shadowPct: 60,
+    lightDirectionDeg: 225,
     cornerStyle: lists.cornerStyles[0],
     cornerBulgePct: lists.defaultCornerBulgePct,
     materialId: lists.materials[0].id,
@@ -110,6 +139,9 @@ export function sanitizeAppearance(stored: unknown, lists: AppearanceOptionLists
 
   if (oneOf(s.colorMode, lists.colorModes)) settings.colorMode = s.colorMode;
   if (oneOf(s.renderMode, lists.renderModes)) settings.renderMode = s.renderMode;
+  if (inRange(s.outlinePct, 0, 100)) settings.outlinePct = s.outlinePct;
+  if (inRange(s.shadowPct, 0, 100)) settings.shadowPct = s.shadowPct;
+  if (inRange(s.lightDirectionDeg, 0, 359)) settings.lightDirectionDeg = s.lightDirectionDeg;
   if (oneOf(s.cornerStyle, lists.cornerStyles)) settings.cornerStyle = s.cornerStyle;
   if (inRange(s.cornerBulgePct, 0, 100)) settings.cornerBulgePct = s.cornerBulgePct;
   if (oneOf(s.background, lists.backgrounds)) settings.background = s.background;
@@ -172,6 +204,14 @@ export function initAppearanceSettings(
   function render(): void {
     el.colorMode.value = settings.colorMode;
     el.renderMode.value = settings.renderMode;
+    el.renderModeHint.textContent = RENDER_MODE_HINTS[settings.renderMode] ?? '';
+    for (const row of el.renderModeRows) row.hidden = row.dataset.renderMode !== settings.renderMode;
+    el.outline.value = String(settings.outlinePct);
+    el.outlineLabel.textContent = `${settings.outlinePct}%`;
+    el.shadow.value = String(settings.shadowPct);
+    el.shadowLabel.textContent = `${settings.shadowPct}%`;
+    el.lightDirection.value = String(settings.lightDirectionDeg);
+    el.lightDirectionLabel.textContent = `${settings.lightDirectionDeg}°`;
     el.cornerStyle.value = settings.cornerStyle;
     el.cornerBulge.value = String(settings.cornerBulgePct);
     el.cornerBulgeLabel.textContent = `${settings.cornerBulgePct}%`;
@@ -203,6 +243,9 @@ export function initAppearanceSettings(
 
   el.colorMode.addEventListener('change', () => update({ colorMode: el.colorMode.value }));
   el.renderMode.addEventListener('change', () => update({ renderMode: el.renderMode.value }));
+  el.outline.addEventListener('input', () => update({ outlinePct: Number(el.outline.value) }));
+  el.shadow.addEventListener('input', () => update({ shadowPct: Number(el.shadow.value) }));
+  el.lightDirection.addEventListener('input', () => update({ lightDirectionDeg: Number(el.lightDirection.value) }));
   el.cornerStyle.addEventListener('change', () => update({ cornerStyle: el.cornerStyle.value }));
   el.cornerBulge.addEventListener('input', () => update({ cornerBulgePct: Number(el.cornerBulge.value) }));
   el.materialPreset.addEventListener('change', () => {

@@ -16,6 +16,7 @@ import {
 } from './colors';
 import { DESKTOP_PROFILE, type ScaleProfile } from './scale';
 import { bulgeProfile, partialProfile, RING_COUNT } from './bulge';
+import { sectionPlane, spreadHeight, type SectionCut } from './section';
 import { createTubeMesh, type TubeMesh, type TubeStyle } from './tubes';
 
 /**
@@ -68,12 +69,26 @@ export interface MixColorData {
 export type CornerStyle = 'round' | 'bulge';
 export const CORNER_STYLES: readonly CornerStyle[] = ['round', 'bulge'];
 
-/** `tubes` is the lit, solid bead; `flat`, `wireframe` and `xray` are tube variants; `lines` is 1px lines. */
-export type RenderMode = 'tubes' | 'flat' | 'wireframe' | 'xray' | 'lines';
-export const RENDER_MODES: readonly RenderMode[] = ['tubes', 'flat', 'wireframe', 'xray', 'lines'];
+/**
+ * `tubes` is the lit, solid bead: the fast default. `technical` (matte,
+ * outlined), `realistic` (shadows, reflections), `flat`, `wireframe` and
+ * `xray` are tube variants; `lines` is 1px lines.
+ */
+export type RenderMode = 'tubes' | 'technical' | 'realistic' | 'flat' | 'wireframe' | 'xray' | 'lines';
+export const RENDER_MODES: readonly RenderMode[] = [
+  'tubes',
+  'technical',
+  'realistic',
+  'xray',
+  'flat',
+  'wireframe',
+  'lines',
+];
 
 const TUBE_STYLE: Record<Exclude<RenderMode, 'lines'>, TubeStyle> = {
   tubes: 'shaded',
+  technical: 'technical',
+  realistic: 'realistic',
   flat: 'flat',
   wireframe: 'wireframe',
   xray: 'xray',
@@ -111,7 +126,7 @@ export interface Toolpath {
    * sits at that point. `fraction` 1 is the same as setVisibleThroughMove(moveIndex).
    */
   setProgress(moveIndex: number, fraction: number): void;
-  /** Where the tool marker is, in G-code coordinates (end of the revealed path). */
+  /** Where the tool marker is drawn, in G-code coordinates (end of the revealed path, raised with its layer by the spread). */
   getToolPosition(): { x: number; y: number; z: number } | null;
   setShowExtrusion(show: boolean): void;
   /**
@@ -119,6 +134,17 @@ export interface Toolpath {
    * the whole toolpath again.
    */
   setClipBelow(z: number | null): void;
+  /** Cuts the toolpath open along a plane, with the cut beads filled in; null closes it. */
+  setSection(cut: SectionCut | null): void;
+  /**
+   * Exploded view: widens the gaps between layers by this factor (0 = as
+   * printed). Drawing only; the parsed moves don't change.
+   */
+  setSpread(spread: number): void;
+  /** How far a move is raised by the spread, mm. */
+  getLift(moveIndex: number): number;
+  /** Darkness of the bead outlines in the `technical` render mode, 0–1. */
+  setOutline(strength: number): void;
   /** Shows/hides the highlighted sphere marking the last revealed point (Points scrub mode). */
   setPointMarkerVisible(visible: boolean): void;
   /** Tool marker diameter as a fraction of the bead width (1 = as wide as the bead). */
@@ -409,6 +435,9 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
   group.add(extrusionLines, extrusionTubes.mesh, travelLines, partialLine, partialTube.mesh, pointMarker);
 
   let renderMode: RenderMode = 'lines';
+  /** Exploded view factor, and the layer that stays where it is. */
+  let spread = 0;
+  const firstLayerZ = layers[0]?.z ?? 0;
   let showExtrusion = true;
   let showTravel = true;
   /** Partly drawn move: index into `moves` and how far along it is; -1 = none. */
@@ -434,7 +463,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     applyCounts(counts.extrusion, counts.travel);
     clearPartial();
     const last = moves[visibleMoveCount - 1];
-    if (last) setToolPosition(last.x1, last.y1, last.z1);
+    if (last) setToolPosition(last.x1, last.y1, last.z1 + getLift(visibleMoveCount - 1));
   }
 
   function setVisibleThroughMove(moveIndex: number): void {
@@ -445,7 +474,7 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
 
     if (clamped >= 0) {
       const m = moves[clamped];
-      setToolPosition(m.x1, m.y1, m.z1);
+      setToolPosition(m.x1, m.y1, m.z1 + getLift(clamped));
     }
   }
 
@@ -491,7 +520,10 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     const x = m.x0 + (m.x1 - m.x0) * f;
     const y = m.y0 + (m.y1 - m.y0) * f;
     const z = m.z0 + (m.z1 - m.z0) * f;
-    setToolPosition(x, y, z);
+    const lift = getLift(moveIndex);
+    setToolPosition(x, y, z + lift);
+    partialLine.position.y = lift;
+    partialTube.mesh.position.y = lift;
     partialIndex = moveIndex;
     partialFraction = f;
 
@@ -545,18 +577,77 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
     ...partialTube.materials,
   ];
 
-  let clipped = false;
+  const cutPlane = new THREE.Plane();
+  let clipBelow: number | null = null;
+  let section: SectionCut | null = null;
+  let planeCount = 0;
+
+  /**
+   * Scene Y is G-code Z; the layer-range plane keeps everything with y >= z.
+   * Moving a plane is free; only adding or removing one recompiles the materials.
+   */
+  function syncClipping(): void {
+    const planes: THREE.Plane[] = [];
+    if (section) {
+      const position = section.axis === 'z' ? spreadHeight(section.position, firstLayerZ, spread) : section.position;
+      const { normal, constant } = sectionPlane({ ...section, position });
+      cutPlane.normal.set(...normal);
+      cutPlane.constant = constant;
+      planes.push(cutPlane);
+    }
+    if (clipBelow !== null) {
+      clipPlane.constant = -spreadHeight(clipBelow, firstLayerZ, spread);
+      planes.push(clipPlane);
+    }
+    const recompile = planes.length !== planeCount;
+    planeCount = planes.length;
+    for (const material of clippedMaterials) {
+      material.clippingPlanes = planes.length > 0 ? planes : null;
+      material.clipShadows = true;
+      if (recompile) material.needsUpdate = true;
+    }
+    extrusionTubes.setCutFaces(section !== null);
+    partialTube.setCutFaces(section !== null);
+  }
 
   function setClipBelow(z: number | null): void {
-    // Scene Y is G-code Z; the plane keeps everything with y >= z. Moving the
-    // plane is free; only switching clipping on/off recompiles the materials.
-    if (z !== null) clipPlane.constant = -z;
-    if ((z !== null) === clipped) return;
-    clipped = z !== null;
-    for (const material of clippedMaterials) {
-      material.clippingPlanes = clipped ? [clipPlane] : null;
-      material.needsUpdate = true;
-    }
+    clipBelow = z;
+    syncClipping();
+  }
+
+  function setSection(cut: SectionCut | null): void {
+    section = cut;
+    syncClipping();
+  }
+
+  function getLift(moveIndex: number): number {
+    if (spread === 0 || moveIndex < 0 || moveIndex >= moves.length) return 0;
+    const subset = moves[moveIndex].extruding ? movePrefix.extrusion[moveIndex] : movePrefix.travel[moveIndex];
+    const layer = layers[(moves[moveIndex].extruding ? extrudeLayerIndex : travelLayerIndex)[subset]];
+    return layer ? spreadHeight(layer.z, firstLayerZ, spread) - layer.z : 0;
+  }
+
+  function setSpread(next: number): void {
+    if (next === spread) return;
+    spread = next;
+    const layerLift = layers.map((layer) => spreadHeight(layer.z, firstLayerZ, spread) - layer.z);
+    const liftLines = (geometry: THREE.BufferGeometry, subset: Move[], layerIndex: number[]): void => {
+      const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+      const array = position.array as Float32Array;
+      for (let i = 0; i < subset.length; i++) {
+        const lift = layerLift[layerIndex[i]] ?? 0;
+        array[i * 6 + 1] = subset[i].z0 + lift;
+        array[i * 6 + 4] = subset[i].z1 + lift;
+      }
+      position.needsUpdate = true;
+    };
+    liftLines(extrusionGeometry, extrudeMoves, extrudeLayerIndex);
+    liftLines(travelGeometry, travelMoves, travelLayerIndex);
+    extrusionTubes.setLift(spread === 0 ? null : Float32Array.from(extrudeLayerIndex, (l) => layerLift[l] ?? 0));
+    syncClipping();
+    // Puts the tool marker and the partly drawn move at their new height.
+    if (partialIndex >= 0) setProgress(partialIndex, partialFraction);
+    else if (visibleMoveCount > 0) setVisibleThroughMove(visibleMoveCount - 1);
   }
 
   /** Repaints every move: worth avoiding on a large file, so only called when a colour really changed. */
@@ -677,6 +768,13 @@ export function buildToolpath(moves: Move[], layers: Layer[], profile: ScaleProf
       hasToolPosition ? { x: toolPosition.x, y: -toolPosition.z, z: toolPosition.y } : null,
     setShowExtrusion,
     setClipBelow,
+    setSection,
+    setSpread,
+    getLift,
+    setOutline(strength: number) {
+      extrusionTubes.setOutline(strength);
+      partialTube.setOutline(strength);
+    },
     setShowTravel,
     setColorMode,
     setMaterialColor,

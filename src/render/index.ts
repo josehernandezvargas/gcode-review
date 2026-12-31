@@ -1,8 +1,10 @@
 export { createViewerScene } from './scene';
-export type { ViewerScene, BuildVolumeOptions, ViewPreset, Projection, ViewerCamera, BackgroundMode } from './scene';
+export type { ViewerScene, BuildVolumeOptions, ViewPreset, Projection, ViewerCamera, BackgroundMode, Lighting } from './scene';
 export { BACKGROUND_MODES } from './scene';
 export { buildToolpath, DEFAULT_EXTRUSION_WIDTH, DEFAULT_LAYER_HEIGHT, COLOR_MODES, MIX_COLOR_MODES, RENDER_MODES, CORNER_STYLES } from './toolpath';
 export type { Toolpath, ColorMode, RenderMode, CornerStyle, LayerCount, MixColorData } from './toolpath';
+export { SECTION_AXES, spreadHeight } from './section';
+export type { SectionAxis, SectionCut } from './section';
 export {
   MACHINE_PRESETS,
   FIT_TO_MODEL_ID,

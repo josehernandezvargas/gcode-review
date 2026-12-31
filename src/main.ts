@@ -30,12 +30,14 @@ import {
   DEFAULT_CORNER_BULGE,
   BACKGROUND_MODES,
   setLabelSizing,
+  spreadHeight,
   type Annotation,
   type BackgroundMode,
   type ColorMode,
   type CornerStyle,
   type IssueMarkers,
   type RenderMode,
+  type SectionAxis,
   type Toolpath,
   type MachineProfile,
   type SliderRange,
@@ -65,6 +67,7 @@ import {
   initMotionSettings,
   initAppearanceSettings,
   initMixingSettings,
+  initSectionControls,
   renderMixingPanel,
   type AppearanceSettings,
   type AnalysisStatus,
@@ -141,6 +144,9 @@ const toggleBoundingBox = document.getElementById('toggle-bounding-box') as HTML
 const toggleIssueMarkers = document.getElementById('toggle-issue-markers') as HTMLInputElement;
 const measureToggle = document.getElementById('measure-toggle') as HTMLButtonElement;
 const viewMeasureButton = document.getElementById('view-measure') as HTMLButtonElement;
+const displayToggle = document.getElementById('display-toggle') as HTMLButtonElement;
+const displayPanel = document.getElementById('display-panel') as HTMLElement;
+const displayActive = document.getElementById('display-active') as HTMLElement;
 const measureHint = document.getElementById('measure-hint') as HTMLElement;
 const sidebarPanel = document.getElementById('sidebar') as HTMLElement;
 const sidebarClose = document.getElementById('sidebar-close') as HTMLButtonElement;
@@ -270,6 +276,14 @@ let appearance: AppearanceSettings = initAppearanceSettings(
   {
     colorMode: colorModeSelect,
     renderMode: renderModeSelect,
+    renderModeHint: document.getElementById('render-mode-hint') as HTMLElement,
+    renderModeRows: displayPanel.querySelectorAll<HTMLElement>('[data-render-mode]'),
+    outline: document.getElementById('outline-strength') as HTMLInputElement,
+    outlineLabel: document.getElementById('outline-strength-label') as HTMLElement,
+    shadow: document.getElementById('shadow-strength') as HTMLInputElement,
+    shadowLabel: document.getElementById('shadow-strength-label') as HTMLElement,
+    lightDirection: document.getElementById('light-direction') as HTMLInputElement,
+    lightDirectionLabel: document.getElementById('light-direction-label') as HTMLElement,
     cornerStyle: document.getElementById('corner-style') as HTMLSelectElement,
     cornerBulge: document.getElementById('corner-bulge') as HTMLInputElement,
     cornerBulgeLabel: document.getElementById('corner-bulge-label') as HTMLElement,
@@ -454,9 +468,23 @@ function highlightRadius(): number {
 function applyAppearance(): void {
   viewerScene.setBackground(appearance.background as BackgroundMode, appearance.backgroundColor);
   setLabelSizing(appearance.labelSizing === 'screen' ? { mode: 'screen', px: appearance.labelPx } : { mode: 'world' });
+  applyLighting();
   currentMoveHighlight.setRadius(highlightRadius());
   viewer.style.setProperty('--panel-opacity', String(appearance.panelOpacityPct / 100));
   applyToolpathAppearance();
+}
+
+/** Each render mode brings its own lights; only `realistic` costs more than one pass. */
+function applyLighting(): void {
+  if (appearance.renderMode === 'realistic') {
+    viewerScene.setLighting({
+      mode: 'studio',
+      directionDeg: appearance.lightDirectionDeg,
+      shadow: appearance.shadowPct / 100,
+    });
+  } else {
+    viewerScene.setLighting({ mode: appearance.renderMode === 'technical' ? 'camera' : 'standard' });
+  }
 }
 
 /** The colour mode to draw with: the mix modes fall back to Material on a file without mix data. */
@@ -471,6 +499,7 @@ function applyToolpathAppearance(): void {
   currentToolpath.setMaterialColor(appearance.materialColor);
   currentToolpath.setColorMode(effectiveColorMode());
   currentToolpath.setRenderMode(appearance.renderMode as RenderMode);
+  currentToolpath.setOutline(appearance.outlinePct / 100);
   currentToolpath.setCorners(appearance.cornerStyle as CornerStyle, appearance.cornerBulgePct / 100);
   currentToolpath.setPointMarkerSize(appearance.markerSizePct / 100);
 }
@@ -614,6 +643,52 @@ toggleSingleLayer.addEventListener('change', () => {
  */
 const TYPING_FIELD = 'input:not([type=range], [type=checkbox], [type=radio]), select, textarea, [contenteditable]';
 
+// ---- Display panel: section cut and exploded layers ---------------------------------
+
+const sectionControls = initSectionControls(
+  {
+    axis: document.getElementById('section-axis') as HTMLSelectElement,
+    positionRow: document.getElementById('section-position-row') as HTMLElement,
+    position: document.getElementById('section-position') as HTMLInputElement,
+    positionLabel: document.getElementById('section-position-label') as HTMLElement,
+    flip: document.getElementById('section-flip') as HTMLInputElement,
+    flipRow: document.getElementById('section-flip-row') as HTMLElement,
+    spread: document.getElementById('layer-spread') as HTMLInputElement,
+    spreadLabel: document.getElementById('layer-spread-label') as HTMLElement,
+  },
+  () => applySection(),
+);
+
+/** Where a G-code height is drawn, given how far the layers are spread. */
+function drawnHeight(z: number): number {
+  return spreadHeight(z, currentResult?.layers[0]?.z ?? 0, sectionControls.getState().spreadPct / 100);
+}
+
+/** Puts the cut and the spread on the toolpath, and moves everything drawn around it along. */
+function applySection(): void {
+  const { axis, position, flip, spreadPct } = sectionControls.getState();
+  displayActive.hidden = axis === 'off' && spreadPct === 0;
+  if (!currentToolpath || !currentResult) return;
+  // Distances between spread layers aren't the print's.
+  if (spreadPct > 0 && measureTool.getState().enabled) setMeasuring(false);
+  measureTool.object.visible = spreadPct === 0;
+  if (boundingBox) boundingBox.object.visible = spreadPct === 0;
+
+  currentToolpath.setSection(axis === 'off' ? null : { axis: axis as Exclude<SectionAxis, 'off'>, position, flip });
+  currentToolpath.setSpread(spreadPct / 100);
+  const { max } = printBounds(currentResult);
+  viewerScene.setExtraHeight(Math.max(0, drawnHeight(max.z) - max.z));
+  issueMarkers?.setHeightMap(drawnHeight);
+  updateCurrentLineVisuals(currentLineForVisuals());
+  viewerScene.invalidate();
+}
+
+function setDisplayOpen(open: boolean): void {
+  displayPanel.hidden = !open;
+  displayToggle.setAttribute('aria-pressed', String(open));
+}
+displayToggle.addEventListener('click', () => setDisplayOpen(displayPanel.hidden));
+
 // Keyboard: Space plays/pauses; 1–4 view presets, 0/F fit, 5 ortho toggle.
 document.addEventListener('keydown', (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey || viewer.hidden) return;
@@ -679,6 +754,7 @@ function setMeasuring(enabled: boolean): void {
   canvas.classList.toggle('measuring', enabled);
   measureTool.setEnabled(enabled);
   if (enabled) {
+    sectionControls.closeSpread();
     // The readout is in there.
     measureSection.open = true;
     if (!settingsPanel.hidden) setDetailsOpen(true);
@@ -936,7 +1012,7 @@ inspectorToggle.addEventListener('click', () => setInspectorOpen(inspectorPanel.
 inspectorClose.addEventListener('click', () => setInspectorOpen(false));
 setInspectorOpen(viewOptions.inspectorOpen);
 
-// "I" toggles the inspector, "D" the details panel, "S" the settings, unless typing in a field.
+// "I" toggles the inspector, "D" the details panel, "S" the settings, "V" the display panel, unless typing in a field.
 document.addEventListener('keydown', (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey || viewer.hidden) return;
   const target = event.target as HTMLElement;
@@ -944,6 +1020,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'i' || event.key === 'I') setInspectorOpen(inspectorPanel.hidden);
   else if (event.key === 'd' || event.key === 'D') setDetailsOpen(sidebarPanel.hidden);
   else if (event.key === 's' || event.key === 'S') setSettingsOpen(settingsPanel.hidden);
+  else if (event.key === 'v' || event.key === 'V') setDisplayOpen(displayPanel.hidden);
 });
 
 optInspectorFollow.addEventListener('change', () => {
@@ -1054,6 +1131,7 @@ function updateCurrentLineVisuals(line: number): void {
   start = Math.min(start, end);
 
   currentMoveHighlight.object.visible = optHighlightLine.checked;
+  currentMoveHighlight.object.position.y = currentToolpath?.getLift(end - 1) ?? 0;
   currentMoveHighlight.show(optHighlightLine.checked ? moves.slice(start, end) : []);
   currentMoveHighlight.setRadius(highlightRadius());
 
@@ -1161,6 +1239,7 @@ function refreshBoundingBox(): void {
   const bounds = boundingBoxBounds();
   if (!toggleBoundingBox.checked || !bounds) return;
   boundingBox = createBoundingBoxHelper(bounds, sceneTheme);
+  boundingBox.object.visible = sectionControls.getState().spreadPct === 0;
   viewerScene.scene.add(boundingBox.object);
 }
 
@@ -1179,6 +1258,7 @@ function refreshIssueMarkers(): void {
   updateLineIssues(groups);
   if (groups.length > 0) {
     issueMarkers = createIssueMarkers(groups, sceneSize());
+    issueMarkers.setHeightMap(drawnHeight);
     viewerScene.scene.add(issueMarkers.object);
   }
   syncIssueSlice(true);
@@ -1468,6 +1548,13 @@ function showParsedResult(result: ParseResult, fresh: boolean): void {
   playback.setTimeline(playbackTimeline(result, currentTimeline));
   selectingFromInspector = false;
   updateLayerClip();
+  if (fresh) sectionControls.reset();
+  const { min, max } = printBounds(result);
+  sectionControls.setRanges({
+    x: { min: min.x, max: max.x },
+    y: { min: min.y, max: max.y },
+    z: { min: min.z, max: max.z },
+  });
   syncMeasureVisibility();
   refreshBoundingBox();
   runAnalysis();
@@ -1501,9 +1588,10 @@ function showParsedResult(result: ParseResult, fresh: boolean): void {
 // The scene only redraws when asked (see ViewerScene.render). Anything the
 // user does may change the picture, so every input asks for a frame;
 // worker results and playback ask for theirs where they land.
-// Pointer movement isn't one of them: orbiting reports its own changes, and
-// a passing mouse shouldn't redraw a few hundred thousand beads.
-for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'input', 'change', 'click']) {
+// Pointer movement and the wheel aren't among them: orbiting and zooming
+// report their own changes (without redrawing the shadows), and a passing
+// mouse shouldn't redraw a few hundred thousand beads.
+for (const type of ['pointerdown', 'pointerup', 'keydown', 'keyup', 'input', 'change', 'click']) {
   window.addEventListener(type, () => viewerScene.invalidate(), { capture: true, passive: true });
 }
 

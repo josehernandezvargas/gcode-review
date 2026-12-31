@@ -20,6 +20,16 @@ export const BACKGROUND_MODES: readonly BackgroundMode[] = ['theme', 'gradient',
 export type Projection = 'perspective' | 'orthographic';
 export type ViewerCamera = THREE.PerspectiveCamera | THREE.OrthographicCamera;
 
+/**
+ * `standard`: one fixed light, no extra passes. `camera`: two lights that turn
+ * with the camera, so the side you look at is always lit. `studio`: a fixed
+ * light that casts shadows, plus soft reflections of a bright room.
+ */
+export type Lighting =
+  | { mode: 'standard' }
+  | { mode: 'camera' }
+  | { mode: 'studio'; /** Compass direction the light comes from, degrees. */ directionDeg: number; /** Shadow darkness, 0–1. */ shadow: number };
+
 export interface ViewerScene {
   scene: THREE.Scene;
   /** The active camera — it changes object when switching projection, so don't cache it. */
@@ -38,6 +48,9 @@ export interface ViewerScene {
   /** Sizes/positions the build plate + grid, either fit to the model's own bounds or to a fixed machine volume. */
   setBuildVolume(options: BuildVolumeOptions): void;
   setScaleVisible(show: boolean): void;
+  setLighting(lighting: Lighting): void;
+  /** Extra height (mm) the spread layers take up, so Fit and the shadows cover them. */
+  setExtraHeight(mm: number): void;
   /** Background behind the model. `color` is only used by `solid`. */
   setBackground(mode: BackgroundMode, color?: string): void;
   /** Repaints background, plate, grid and scale bar for a theme. Leaves the camera where it is. */
@@ -148,11 +161,17 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
   }
   const axes = new THREE.AxesHelper(50);
   scene.add(axes);
-  scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+  scene.add(ambientLight);
 
   const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
-  keyLight.position.set(1, 2, 1); // gives tube geometry a visible highlight/shadow side
-  scene.add(keyLight);
+  const KEY_LIGHT_POSITION = new THREE.Vector3(1, 2, 1); // gives tube geometry a visible highlight/shadow side
+  keyLight.position.copy(KEY_LIGHT_POSITION);
+  scene.add(keyLight, keyLight.target);
+  /** Second light of the `camera` lighting; an invisible light costs nothing. */
+  const fillLight = new THREE.DirectionalLight(0xffffff, 0.7);
+  fillLight.visible = false;
+  scene.add(fillLight);
 
   const perspectiveCamera = new THREE.PerspectiveCamera(50, 1, 0.1, 20000);
   perspectiveCamera.position.set(150, 150, 150);
@@ -166,6 +185,12 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   // The layer-range view clips the toolpath's materials with a plane.
   renderer.localClippingEnabled = true;
+  // Costs nothing until a light casts shadows (`studio` lighting). The light
+  // stays put, so the shadow map is only redrawn when something other than
+  // the camera changed: orbiting doesn't pay for it.
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -173,24 +198,29 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
   // ---- Render on demand.
   let dirty = true;
   let lastRenderAt = 0;
+  let shadowsStale = true;
   const invalidate = (): void => {
     dirty = true;
+    shadowsStale = true;
   };
-  controls.addEventListener('change', invalidate);
+  controls.addEventListener('change', () => {
+    dirty = true;
+  });
   // Adding or removing anything (markers, overlays, a new toolpath) needs a frame.
   const addToScene = scene.add.bind(scene);
   const removeFromScene = scene.remove.bind(scene);
   scene.add = (...objects: THREE.Object3D[]) => {
-    dirty = true;
+    invalidate();
     return addToScene(...objects);
   };
   scene.remove = (...objects: THREE.Object3D[]) => {
-    dirty = true;
+    invalidate();
     return removeFromScene(...objects);
   };
 
   /** Size and centre (scene coordinates) of the printed part, for view presets and Fit. */
   let modelFrame = { center: new THREE.Vector3(), radius: 100 };
+  let extraHeight = 0;
   let plateVisible = true;
 
   let buildPlate: THREE.Mesh | null = null;
@@ -204,17 +234,131 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
   function updateModelFrame(bounds: Bounds): void {
     const modelSize = new THREE.Vector3(
       bounds.max.x - bounds.min.x,
-      bounds.max.z - bounds.min.z,
+      bounds.max.z - bounds.min.z + extraHeight,
       bounds.max.y - bounds.min.y,
     );
     modelFrame = {
       center: new THREE.Vector3(
         (bounds.min.x + bounds.max.x) / 2,
-        (bounds.min.z + bounds.max.z) / 2,
+        (bounds.min.z + bounds.max.z + extraHeight) / 2,
         -(bounds.min.y + bounds.max.y) / 2,
       ),
       radius: Math.max(modelSize.length() / 2, 1),
     };
+    placeStudioLight();
+  }
+
+  // ---- Lighting.
+  let lighting: Lighting = { mode: 'standard' };
+  /** Catches the print's shadow on the plate; made when `studio` lighting is first used. */
+  let ground: THREE.Mesh<THREE.PlaneGeometry, THREE.ShadowMaterial> | null = null;
+  let roomReflections: THREE.Texture | null = null;
+  let roomRequested = false;
+  const SHADOW_MAP_SIZE = 4096;
+  const LIGHT_ELEVATION = THREE.MathUtils.degToRad(50);
+
+  /** Aims the shadow-casting light at the model and fits its shadow map to it. */
+  function placeStudioLight(): void {
+    if (lighting.mode !== 'studio') return;
+    const { center, radius } = modelFrame;
+    const angle = THREE.MathUtils.degToRad(lighting.directionDeg);
+    // 0° = from the back of the plate (G-code +Y), clockwise seen from above.
+    keyLight.position
+      .set(
+        Math.sin(angle) * Math.cos(LIGHT_ELEVATION),
+        Math.sin(LIGHT_ELEVATION),
+        -Math.cos(angle) * Math.cos(LIGHT_ELEVATION),
+      )
+      .multiplyScalar(radius * 3)
+      .add(center);
+    keyLight.target.position.copy(center);
+    const shadowCamera = keyLight.shadow.camera;
+    const extent = radius * 1.05;
+    shadowCamera.left = shadowCamera.bottom = -extent;
+    shadowCamera.right = shadowCamera.top = extent;
+    shadowCamera.near = radius;
+    shadowCamera.far = radius * 8;
+    shadowCamera.updateProjectionMatrix();
+    // About one shadow-map texel, which is what keeps beads from shading themselves.
+    keyLight.shadow.normalBias = ((2 * extent) / keyLight.shadow.mapSize.x) * 1.5;
+    if (ground) {
+      ground.position.set(center.x, 0, center.z);
+      ground.scale.setScalar(radius * 8);
+      ground.material.opacity = lighting.shadow * 0.6;
+      ground.visible = plateVisible;
+    }
+    invalidate();
+  }
+
+  /** The reflection map is code and GPU work only this lighting needs, so it loads on first use. */
+  function requestRoomReflections(): void {
+    if (roomRequested) return;
+    roomRequested = true;
+    import('three/examples/jsm/environments/RoomEnvironment.js')
+      .then(({ RoomEnvironment }) => {
+        const generator = new THREE.PMREMGenerator(renderer);
+        const room = new RoomEnvironment(renderer);
+        // Generating it draws the room, and must not disturb the shadow map.
+        roomReflections = generator.fromScene(room, 0.04).texture;
+        room.dispose();
+        generator.dispose();
+        if (lighting.mode === 'studio') scene.environment = roomReflections;
+        invalidate();
+      })
+      .catch((err: unknown) => {
+        roomRequested = false; // offline, say: shadows still work, and it can try again
+        console.warn('Could not load the reflections', err);
+      });
+  }
+
+  function setLighting(next: Lighting): void {
+    lighting = next;
+    const studio = next.mode === 'studio';
+    fillLight.visible = next.mode === 'camera';
+    keyLight.castShadow = studio;
+    scene.environment = studio ? roomReflections : null;
+    scene.environmentIntensity = 0.35;
+    keyLight.intensity = studio ? 1.7 : 1.2;
+    ambientLight.intensity = studio ? 0.2 : 0.6;
+    if (studio) {
+      const size = Math.min(SHADOW_MAP_SIZE, renderer.capabilities.maxTextureSize);
+      keyLight.shadow.mapSize.set(size, size);
+      if (!ground) {
+        const material = new THREE.ShadowMaterial({ depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+        ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        ground.renderOrder = 1;
+        scene.add(ground);
+      }
+      requestRoomReflections();
+      placeStudioLight();
+    } else {
+      if (ground) ground.visible = false;
+      // 64 MB of GPU memory the other modes have no use for.
+      keyLight.shadow.map?.dispose();
+      keyLight.shadow.map = null;
+      keyLight.target.position.set(0, 0, 0);
+      keyLight.position.copy(KEY_LIGHT_POSITION);
+    }
+    invalidate();
+  }
+
+  const cameraRight = new THREE.Vector3();
+  const cameraUp = new THREE.Vector3();
+  const towardsCamera = new THREE.Vector3();
+  /** Keeps the two `camera` lights over the viewer's shoulders. */
+  function turnLightsWithCamera(): void {
+    camera.updateMatrixWorld();
+    camera.matrixWorld.extractBasis(cameraRight, cameraUp, towardsCamera);
+    keyLight.position.copy(towardsCamera).addScaledVector(cameraRight, 0.5).addScaledVector(cameraUp, 0.8);
+    fillLight.position.copy(towardsCamera).addScaledVector(cameraRight, -0.9).addScaledVector(cameraUp, -0.2);
+  }
+
+  function setExtraHeight(mm: number): void {
+    if (mm === extraHeight) return;
+    extraHeight = mm;
+    if (currentOptions) updateModelFrame(currentOptions.bounds);
   }
 
   function setBuildVolume(options: BuildVolumeOptions): void {
@@ -325,6 +469,7 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
   function setPlateVisible(show: boolean): void {
     plateVisible = show;
     for (const object of [buildPlate, grid, volumeBox]) if (object) object.visible = show;
+    if (ground) ground.visible = show && lighting.mode === 'studio';
   }
 
   function setTheme(theme: Theme): void {
@@ -490,6 +635,9 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
     if (!dirty && now - lastRenderAt < IDLE_REDRAW_MS) return;
     dirty = false;
     lastRenderAt = now;
+    if (lighting.mode === 'camera') turnLightsWithCamera();
+    if (shadowsStale && keyLight.castShadow) renderer.shadowMap.needsUpdate = true;
+    shadowsStale = false;
     renderer.render(scene, camera);
   }
 
@@ -504,6 +652,10 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
       (volumeBox.material as THREE.Material).dispose();
     }
     disposeObjectTree(scaleGroup);
+    ground?.geometry.dispose();
+    ground?.material.dispose();
+    roomReflections?.dispose();
+    keyLight.shadow.dispose();
     controls.dispose();
     renderer.dispose();
   }
@@ -528,6 +680,8 @@ export function createViewerScene(canvas: HTMLCanvasElement, initialTheme: Theme
       applyBackground();
     },
     setScaleVisible,
+    setLighting,
+    setExtraHeight,
     setTheme,
     resize,
     render,

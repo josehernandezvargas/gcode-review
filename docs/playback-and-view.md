@@ -42,8 +42,9 @@ desktop default.
 ## View controls
 
 - **View toolbar** (centre of the top bar): Top, Front, Right, Iso, Fit,
-  **Ortho** (orthographic/perspective) and **Measure**. Keys: `1` Top,
-  `2` Front, `3` Right, `4` Iso, `0` or `F` Fit, `5` Ortho, `M` Measure.
+  **Ortho** (orthographic/perspective), **Measure** and **Display**
+  (render mode, section cut, exploded layers: [display-modes.md](display-modes.md)). Keys: `1` Top,
+  `2` Front, `3` Right, `4` Iso, `0` or `F` Fit, `5` Ortho, `M` Measure, `V` Display.
 - **Extrusion / Travel** (controls bar): show or hide each move type.
 - **Settings → View → Layer range → From layer**: hides everything below a layer, to look inside
   the print. The top of the range is the scrubber. **Single layer** shows only

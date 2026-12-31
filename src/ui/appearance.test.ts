@@ -65,4 +65,13 @@ describe('sanitizeAppearance', () => {
     });
     expect(sanitizeAppearance({ cornerStyle: 'star', cornerBulgePct: 400 }, lists)).toMatchObject({ cornerStyle: 'round', cornerBulgePct: 25 });
   });
+
+  it('starts in the first (fast) render mode and keeps the options of the others in range', () => {
+    expect(defaultAppearance(lists).renderMode).toBe('tubes');
+    expect(sanitizeAppearance({ outlinePct: 30, shadowPct: 101, lightDirectionDeg: 360 }, lists)).toMatchObject({
+      outlinePct: 30,
+      shadowPct: 60,
+      lightDirectionDeg: 225,
+    });
+  });
 });

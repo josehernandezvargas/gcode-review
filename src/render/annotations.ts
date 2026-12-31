@@ -90,6 +90,8 @@ export function createBoundingBoxHelper(bounds: Bounds, palette: SceneTheme): An
 export interface IssueMarkers extends Annotation {
   /** Shows only the issues present in this slice: moves before `visibleMoves`, on layers from `fromLayer` up. */
   setSlice(visibleMoves: number, fromLayer: number): void;
+  /** Where a G-code height is drawn while layers are spread. */
+  setHeightMap(drawnAt: (z: number) => number): void;
 }
 
 /**
@@ -124,6 +126,7 @@ export function createIssueMarkers(groups: IssueGroup[], sceneSize: number): Iss
 
   let shownMoves = -1;
   let shownFrom = -1;
+  let drawnAt = (z: number): number => z;
   function setSlice(visibleMoves: number, fromLayer: number): void {
     if (visibleMoves === shownMoves && fromLayer === shownFrom) return;
     shownMoves = visibleMoves;
@@ -133,7 +136,7 @@ export function createIssueMarkers(groups: IssueGroup[], sceneSize: number): Iss
       for (const issue of issues) {
         const spot = visibleSpot(issue, visibleMoves, fromLayer);
         if (!spot) continue;
-        toScene(spot.point.x, spot.point.y, spot.point.z, position);
+        toScene(spot.point.x, spot.point.y, drawnAt(spot.point.z), position);
         mesh.setMatrixAt(count++, matrix.compose(position, rotation, scale));
       }
       mesh.count = count;
@@ -145,6 +148,12 @@ export function createIssueMarkers(groups: IssueGroup[], sceneSize: number): Iss
   return {
     object: group,
     setSlice,
+    setHeightMap(map) {
+      drawnAt = map;
+      const [moves, from] = [shownMoves, shownFrom];
+      shownMoves = -1;
+      setSlice(moves, from);
+    },
     dispose: () => disposeObjectTree(group),
   };
 }

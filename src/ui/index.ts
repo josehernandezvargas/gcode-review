@@ -29,3 +29,5 @@ export { initMixingSettings, sanitizeMixingSettings, defaultMixingSettings } fro
 export type { MixingSettings, MixingElements, MixingController, DelayUnit } from './mixing-settings';
 export { renderMixingPanel } from './mixing-panel';
 export type { MixingPanelState } from './mixing-panel';
+export { initSectionControls } from './section-controls';
+export type { SectionControls, SectionState } from './section-controls';

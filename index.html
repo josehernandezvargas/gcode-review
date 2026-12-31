@@ -83,6 +83,11 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15.5 15.5 3 21 8.5 8.5 21z M7 11.5l1.8 1.8M9.8 8.7l2.5 2.5M12.6 5.9l1.8 1.8" /></svg>
               <span>Measure</span>
             </button>
+            <button type="button" id="display-toggle" class="tool-toggle" aria-pressed="false" aria-controls="display-panel" title="How the print is drawn: render mode, section cut, exploded layers (V)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z M4 7.5l8 4.5 8-4.5 M12 12v9" /></svg>
+              <span>Display</span>
+              <span id="display-active" class="active-dot" hidden><span class="visually-hidden">section cut or exploded layers on</span></span>
+            </button>
           </div>
           <div class="topbar-panels" role="group" aria-label="Panels">
             <button id="inspector-toggle" type="button" aria-pressed="false" aria-controls="inspector" title="Show the G-code line by line (I)">Inspector</button>
@@ -139,6 +144,57 @@
         <div id="measure-hint" class="measure-hint" role="status" hidden>
           Measuring: click two points on the toolpath. <kbd>Esc</kbd> to stop.
         </div>
+        <aside id="display-panel" aria-label="Display" hidden>
+          <label>
+            Render mode
+            <select id="render-mode">
+              <option value="tubes" selected>Standard (fast)</option>
+              <option value="technical">Technical</option>
+              <option value="realistic">Realistic</option>
+              <option value="xray">X-ray</option>
+              <option value="flat">Flat colour</option>
+              <option value="wireframe">Wireframe</option>
+              <option value="lines">Lines</option>
+            </select>
+          </label>
+          <p id="render-mode-hint" class="setting-hint"></p>
+          <label data-render-mode="technical" title="How dark the line around each bead is">
+            Outlines
+            <input id="outline-strength" type="range" min="0" max="100" step="1" />
+            <button type="button" id="outline-strength-label" class="range-value" data-slider="outline-strength">70%</button>
+          </label>
+          <label data-render-mode="realistic" title="How dark the shadow on the plate is">
+            Plate shadow
+            <input id="shadow-strength" type="range" min="0" max="100" step="1" />
+            <button type="button" id="shadow-strength-label" class="range-value" data-slider="shadow-strength">60%</button>
+          </label>
+          <label data-render-mode="realistic" title="Compass direction the light comes from: 0° is the back of the plate, 90° the right">
+            Light from
+            <input id="light-direction" type="range" min="0" max="359" step="1" />
+            <button type="button" id="light-direction-label" class="range-value" data-slider="light-direction">225°</button>
+          </label>
+          <hr />
+          <label title="Cut the print open along a plane; the cut beads are filled in">
+            Section cut
+            <select id="section-axis">
+              <option value="off">Off</option>
+              <option value="x">Across X</option>
+              <option value="y">Across Y</option>
+              <option value="z">Across Z (level)</option>
+            </select>
+          </label>
+          <label id="section-position-row">
+            Cut at
+            <input id="section-position" type="range" min="0" max="100" step="1" />
+            <button type="button" id="section-position-label" class="range-value" data-slider="section-position">0 mm</button>
+          </label>
+          <label id="section-flip-row" class="check"><input id="section-flip" type="checkbox" /> Keep the other side</label>
+          <label title="Widens the gaps between layers. 100% doubles the distance from one layer to the next. The G-code doesn't change">
+            Explode layers
+            <input id="layer-spread" type="range" min="0" max="1000" step="10" value="0" />
+            <button type="button" id="layer-spread-label" class="range-value" data-slider="layer-spread">0%</button>
+          </label>
+        </aside>
         <aside id="sidebar" aria-label="File details">
           <header class="overlay-header">
             <h2>Details</h2>
@@ -224,16 +280,6 @@
                 <button type="button" id="panel-opacity-label" class="range-value" data-slider="panel-opacity">80%</button>
               </label>
               <h3>Bead</h3>
-              <label>
-                Render mode
-                <select id="render-mode">
-                  <option value="tubes" selected>Tubes, shaded</option>
-                  <option value="flat">Tubes, flat colour</option>
-                  <option value="wireframe">Wireframe</option>
-                  <option value="xray">X-ray (see-through)</option>
-                  <option value="lines">Lines</option>
-                </select>
-              </label>
               <label title="Extrusion colour when Colour by is Material">
                 Material
                 <select id="material-preset"></select>

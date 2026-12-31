@@ -393,6 +393,7 @@ select:focus-visible,
 /* Shared look of the overlay panels. */
 #inspector,
 #sidebar,
+#display-panel,
 #settings-panel {
   position: relative;
   z-index: 2;
@@ -610,6 +611,53 @@ select:focus-visible,
 #settings-panel {
   width: 340px;
   font-size: 0.8rem;
+}
+
+/* Display: a small panel under its toolbar button. It stays open while you
+   orbit, and only shows the options of the render mode in use. */
+#display-panel {
+  grid-area: stage;
+  justify-self: start;
+  align-self: start;
+  z-index: 3;
+  width: 290px;
+  max-width: calc(100vw - 1.2rem);
+  max-height: calc(100% - 1.2rem);
+  padding: 0.5rem 0.9rem;
+  overflow-y: auto;
+  font-size: 0.8rem;
+}
+
+/* The inspector has the left side when it is open. */
+#inspector:not([hidden]) ~ #display-panel {
+  margin-left: max(0.6rem, min(calc(400px + 1.2rem), calc(100vw - 290px - 0.6rem)));
+}
+
+#display-panel .setting-hint {
+  margin: 0.1rem 0 0.4rem;
+  font-size: 0.75rem;
+}
+
+#display-panel hr {
+  margin: 0.4rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* On the Display button while a cut or spread is on, so a closed panel doesn't hide why the print looks cut. */
+.active-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* ---- Collapsible sections (Details and Settings) ------------------------------- */
@@ -936,18 +984,21 @@ select:focus-visible,
   color: var(--text-muted);
 }
 
-#settings-panel label {
+#settings-panel label,
+#display-panel label {
   display: flex;
   align-items: center;
   gap: 0.45rem;
   min-height: 1.9rem;
 }
 
-#settings-panel label:not(.check)::first-line {
+#settings-panel label:not(.check)::first-line,
+#display-panel label:not(.check)::first-line {
   white-space: nowrap;
 }
 
 #settings-panel label > select,
+#display-panel label > select,
 #settings-panel label > input[type='text'] {
   flex: 1;
   min-width: 0;
@@ -955,7 +1006,8 @@ select:focus-visible,
   max-width: 11.5rem;
 }
 
-#settings-panel label > input[type='range'] {
+#settings-panel label > input[type='range'],
+#display-panel label > input[type='range'] {
   flex: 1;
   min-width: 60px;
   max-width: 7.4rem;
@@ -966,7 +1018,8 @@ select:focus-visible,
   margin-left: auto;
 }
 
-#settings-panel select {
+#settings-panel select,
+#display-panel select {
   padding: 0.2rem 0.4rem;
   font-size: 0.8rem;
 }
@@ -1029,7 +1082,8 @@ button.range-value:hover {
 }
 
 .range-input,
-#settings-panel label > input.range-input {
+#settings-panel label > input.range-input,
+#display-panel label > input.range-input {
   flex: none;
   width: 4.4rem;
   max-width: none;
